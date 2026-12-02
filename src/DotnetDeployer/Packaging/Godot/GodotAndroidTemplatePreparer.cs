@@ -196,6 +196,75 @@ public static class GodotAndroidTemplatePreparer
     }
 
     /// <summary>
+    /// Builds a minimal Godot 4 <c>editor_settings-*.tres</c> pointing Godot's Android
+    /// exporter at the exact SDK, JDK and optional debug keystore managed by DotnetDeployer.
+    /// </summary>
+    public static string BuildEditorSettingsContent(
+        string? androidSdkPath,
+        string? javaHome,
+        string? debugKeystorePath = null)
+    {
+        var lines = new List<string>
+        {
+            "[gd_resource type=\"EditorSettings\" format=3]",
+            "",
+            "[resource]"
+        };
+
+        if (!string.IsNullOrWhiteSpace(androidSdkPath))
+        {
+            lines.Add($"export/android/android_sdk_path = \"{EscapeTres(androidSdkPath)}\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(javaHome))
+        {
+            lines.Add($"export/android/java_sdk_path = \"{EscapeTres(javaHome)}\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(debugKeystorePath))
+        {
+            lines.Add($"export/android/debug_keystore = \"{EscapeTres(debugKeystorePath)}\"");
+            lines.Add("export/android/debug_keystore_user = \"androiddebugkey\"");
+            lines.Add("export/android/debug_keystore_pass = \"android\"");
+        }
+
+        return string.Join(Environment.NewLine, lines) + Environment.NewLine;
+    }
+
+    /// <summary>
+    /// Writes isolated <c>editor_settings-*.tres</c> files under <paramref name="xdgConfigRoot"/>
+    /// so Godot uses the exact Android SDK/JDK provisioned for this run on both clean CI workers
+    /// (where no editor settings exist) and developer machines (where global editor settings may
+    /// point to a different Android SDK path than <c>ANDROID_HOME</c>).
+    /// </summary>
+    public static string WriteIsolatedEditorSettings(
+        string xdgConfigRoot,
+        string godotVersion,
+        string? androidSdkPath,
+        string? javaHome,
+        string? debugKeystorePath = null)
+    {
+        var godotConfigDir = IOPath.Combine(xdgConfigRoot, "godot");
+        Directory.CreateDirectory(godotConfigDir);
+
+        var content = BuildEditorSettingsContent(androidSdkPath, javaHome, debugKeystorePath);
+        var parts = godotVersion.Split('.');
+        var major = parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]) ? parts[0] : "4";
+        var minor = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : null;
+
+        File.WriteAllText(IOPath.Combine(godotConfigDir, $"editor_settings-{major}.tres"), content);
+        if (minor is not null)
+        {
+            File.WriteAllText(IOPath.Combine(godotConfigDir, $"editor_settings-{major}.{minor}.tres"), content);
+        }
+
+        return xdgConfigRoot;
+    }
+
+    private static string EscapeTres(string value) =>
+        value.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    /// <summary>
     /// Ensures a standard Android debug keystore exists at <c>$HOME/.android/debug.keystore</c>
     /// (used when exporting unsigned/debug APKs without release signing configured).
     /// </summary>

@@ -63,4 +63,17 @@ public sealed class GodotAndroidTemplatePreparerTests
         Assert.Equal(35, compileSdk);
         Assert.Equal("35.0.1", buildTools);
     }
+
+    [Fact]
+    public void Builds_isolated_editor_settings_with_android_sdk_and_jdk_paths()
+    {
+        var content = GodotAndroidTemplatePreparer.BuildEditorSettingsContent(
+            "/home/jmn/.android-sdk",
+            "/home/jmn/.dotnet-android-jdk/jdk-17",
+            "/home/jmn/.android/debug.keystore");
+
+        Assert.Contains("export/android/android_sdk_path = \"/home/jmn/.android-sdk\"", content);
+        Assert.Contains("export/android/java_sdk_path = \"/home/jmn/.dotnet-android-jdk/jdk-17\"", content);
+        Assert.Contains("export/android/debug_keystore = \"/home/jmn/.android/debug.keystore\"", content);
+    }
 }
