@@ -179,7 +179,7 @@ public sealed class GodotOrchestrationTests : IDisposable
             string fileName,
             IReadOnlyList<string> arguments,
             string workingDirectory,
-            IReadOnlyDictionary<string, string>? environmentVariables,
+            IReadOnlyDictionary<string, string?>? environmentVariables,
             ILogger logger) =>
             Task.FromResult(Result.Success(new GodotProcessResult(1, "", "boom")));
     }

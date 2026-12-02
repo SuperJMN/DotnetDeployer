@@ -18,7 +18,7 @@ public interface IGodotProcessRunner
         string fileName,
         IReadOnlyList<string> arguments,
         string workingDirectory,
-        IReadOnlyDictionary<string, string>? environmentVariables,
+        IReadOnlyDictionary<string, string?>? environmentVariables,
         ILogger logger);
 }
 
@@ -28,7 +28,7 @@ public sealed class DefaultGodotProcessRunner : IGodotProcessRunner
         string fileName,
         IReadOnlyList<string> arguments,
         string workingDirectory,
-        IReadOnlyDictionary<string, string>? environmentVariables,
+        IReadOnlyDictionary<string, string?>? environmentVariables,
         ILogger logger)
     {
         var psi = new ProcessStartInfo(fileName)
@@ -49,7 +49,14 @@ public sealed class DefaultGodotProcessRunner : IGodotProcessRunner
         {
             foreach (var (key, value) in environmentVariables)
             {
-                psi.Environment[key] = value;
+                if (value is null)
+                {
+                    psi.Environment.Remove(key);
+                }
+                else
+                {
+                    psi.Environment[key] = value;
+                }
             }
         }
 
@@ -154,7 +161,7 @@ public sealed class GodotExporter : IGodotExporter
         string projectDirectory,
         ILogger logger)
     {
-        var env = new Dictionary<string, string>
+        var env = new Dictionary<string, string?>
         {
             ["GODOT_PROJECT_DIR"] = projectDirectory
         };
@@ -364,12 +371,28 @@ public sealed class GodotExporter : IGodotExporter
                 }
             }
 
-            var env = new Dictionary<string, string>();
+            var env = new Dictionary<string, string?>();
             if (metadata.RequiresNet10AndroidWorkarounds)
             {
                 env["UseMonoRuntime"] = "true";
             }
 
+            // Avoid Android Gradle Plugin errors caused by conflicting ANDROID_HOME vs
+            // ANDROID_SDK_ROOT when Godot overrides ANDROID_HOME from editor_settings.
+            var resolvedAndroidSdk = Environment.GetEnvironmentVariable("ANDROID_HOME")
+                                     ?? Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT");
+            var resolvedJavaHome = Environment.GetEnvironmentVariable("JAVA_HOME");
+            env["ANDROID_SDK_ROOT"] = null;
+            if (!string.IsNullOrWhiteSpace(resolvedAndroidSdk))
+            {
+                env["ANDROID_HOME"] = resolvedAndroidSdk;
+            }
+            if (!string.IsNullOrWhiteSpace(resolvedJavaHome))
+            {
+                env["JAVA_HOME"] = resolvedJavaHome;
+            }
+
+            string? debugKeystorePath = null;
             string exportFlag;
             if (signing.IsConfigured)
             {
@@ -391,17 +414,29 @@ public sealed class GodotExporter : IGodotExporter
             else
             {
                 var debugKeystoreResult = await GodotAndroidTemplatePreparer.EnsureDebugKeystoreAsync(
-                    Environment.GetEnvironmentVariable("JAVA_HOME"),
+                    resolvedJavaHome,
                     logger);
                 if (debugKeystoreResult.IsFailure)
                 {
                     return Result.Failure<GeneratedPackage>(debugKeystoreResult.Error);
                 }
 
-                env["GODOT_ANDROID_KEYSTORE_DEBUG_PATH"] = debugKeystoreResult.Value;
+                debugKeystorePath = debugKeystoreResult.Value;
+                env["GODOT_ANDROID_KEYSTORE_DEBUG_PATH"] = debugKeystorePath;
                 env["GODOT_ANDROID_KEYSTORE_DEBUG_USER"] = "androiddebugkey";
                 env["GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD"] = "android";
                 exportFlag = "--export-debug";
+            }
+
+            if (OperatingSystem.IsLinux())
+            {
+                var xdgConfigDir = GodotAndroidTemplatePreparer.WriteIsolatedEditorSettings(
+                    IOPath.Combine(tempDir, "xdg-config"),
+                    toolchain.Version,
+                    resolvedAndroidSdk,
+                    resolvedJavaHome,
+                    debugKeystorePath);
+                env["XDG_CONFIG_HOME"] = xdgConfigDir;
             }
 
             logger.Information("Exporting Godot {Type} for {Project} ({Mode})…",
