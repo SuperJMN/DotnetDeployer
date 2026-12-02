@@ -111,6 +111,12 @@ githubPages:
 | `android.signing` | `storePassword` | Store password — flexible value source |
 | `android.signing` | `keyAlias` | Key alias — flexible value source |
 | `android.signing` | `keyPassword` | Key password — flexible value source |
+| `godot` | `version` | Exact Godot version (e.g. `4.5.2`); optional when inferable from `Godot.NET.Sdk/<version>` in a sibling `.csproj` |
+| `godot` | `dotnet` | Force `.NET`/Mono (`true`) or Standard (`false`); auto-detected from `project.godot` / `.csproj` |
+| `godot` | `binary` | Optional explicit path to the Godot executable (also honors `GODOT`) |
+| `godot` | `templatesDir` | Optional explicit path to Godot export templates (also honors `GODOT_TEMPLATES`) |
+| `github.packages[].beforeExport` | Optional list of shell commands run from the repo root before exporting (e.g. asset packers) |
+| `github.packages[].androidPackageName` | Optional Android package ID (e.g. `com.example.game`) when no `export_presets.cfg` defines `package/unique_name` |
 
 `windows-single-file` publishes one portable `.exe` with the .NET runtime and
 native libraries bundled; users can run it without a .NET installation or a
@@ -365,6 +371,54 @@ githubPages:
     from: env
     name: GITHUB_TOKEN
   project: src/MyApp.Browser/MyApp.Browser.csproj
+```
+
+### Godot Project (GDScript or .NET/C#) for Linux, Windows & Android
+
+Point `github.packages[].project` at `project.godot`. DotnetDeployer downloads and caches the matching Godot executable and export templates (and `dotnetdeployer prepare` provisions them too), preserves existing `export_presets.cfg` options while injecting GitVersion and signing without modifying git state, and feeds Linux/Windows exports into the standard desktop packagers (`appimage`, `deb`, `rpm`, `windows-zip`, `exe-setup`, plus `windows-single-file` for GDScript).
+
+```yaml
+version: 1
+
+godot:
+  version: "4.5.2"             # Optional for Godot .NET when .csproj uses Godot.NET.Sdk/<version>
+
+github:
+  enabled: true
+  owner: MyOrg
+  repo: MyGame
+  token:
+    from: env
+    name: GITHUB_TOKEN
+  packages:
+    - project: src/MyGame.Godot/project.godot
+      beforeExport:            # Optional commands run from repo root before --import / export
+        - "dotnet run --project tools/Packer/Packer.csproj -- --output src/MyGame.Godot/data.pack"
+      androidPackageName: com.myorg.mygame
+      formats:
+        - type: appimage
+          arch: [x64, arm64]
+        - type: deb
+          arch: [x64]
+        - type: windows-zip
+          arch: [x64]
+        - type: exe-setup
+          arch: [x64]
+        - type: apk
+
+android:
+  signing:
+    keystore:
+      from: env
+      name: ANDROID_KEYSTORE_BASE64
+      encoding: base64
+    storePassword:
+      from: env
+      name: ANDROID_STORE_PASS
+    keyAlias: release-key
+    keyPassword:
+      from: env
+      name: ANDROID_KEY_PASS
 ```
 
 ---

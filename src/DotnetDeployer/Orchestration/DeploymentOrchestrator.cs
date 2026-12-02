@@ -5,13 +5,16 @@ using DotnetDeployer.Deployment;
 using DotnetDeployer.Domain;
 using DotnetDeployer.Msbuild;
 using DotnetDeployer.Packaging;
+using DotnetDeployer.Packaging.Godot;
 using DotnetDeployer.Versioning;
 using DotnetProjectKit;
 using DotnetPackaging.Publish;
 using Serilog;
 using Zafiro.Commands;
+using Zafiro.DivineBytes;
 using ICommand = Zafiro.Commands.ICommand;
 using IContainer = Zafiro.DivineBytes.IContainer;
+using Path = System.IO.Path;
 using ProjectPackagingContext = DotnetPackaging.ProjectPackagingContext;
 
 namespace DotnetDeployer.Orchestration;
@@ -29,6 +32,8 @@ public class DeploymentOrchestrator
     private readonly IGitHubPagesDeployer githubPagesDeployer;
     private readonly GitVersionService gitVersionService;
     private readonly Packaging.Android.AndroidPrerequisitesInstaller androidPrerequisites;
+    private readonly IGodotToolchainInstaller godotToolchainInstaller;
+    private readonly IGodotExporter godotExporter;
     private readonly ICommand command;
     private readonly IPhaseReporter phases;
     private readonly IPublisher packagePublisher;
@@ -45,7 +50,9 @@ public class DeploymentOrchestrator
         GitVersionService? gitVersionService = null,
         Packaging.Android.AndroidPrerequisitesInstaller? androidPrerequisites = null,
         IPhaseReporter? phaseReporter = null,
-        IPublisher? packagePublisher = null)
+        IPublisher? packagePublisher = null,
+        IGodotToolchainInstaller? godotToolchainInstaller = null,
+        IGodotExporter? godotExporter = null)
     {
         var cmd = command ?? new Command(Maybe.From(logger));
 
@@ -59,6 +66,8 @@ public class DeploymentOrchestrator
         this.githubPagesDeployer = githubPagesDeployer ?? new GitHubPagesDeployer(cmd);
         this.gitVersionService = gitVersionService ?? new GitVersionService(cmd);
         this.androidPrerequisites = androidPrerequisites ?? new Packaging.Android.AndroidPrerequisitesInstaller(cmd);
+        this.godotToolchainInstaller = godotToolchainInstaller ?? new GodotToolchainInstaller();
+        this.godotExporter = godotExporter ?? new GodotExporter(androidPrerequisites: this.androidPrerequisites);
         this.packagePublisher = packagePublisher ?? new DotnetPublisher(Maybe.From(logger));
     }
 
@@ -132,7 +141,7 @@ public class DeploymentOrchestrator
                 // Android SDK (aapt2, build-tools, platforms…) must be installed
                 // separately via the InstallAndroidDependencies MSBuild target.
                 var effectiveConfig = options.PackageOnly
-                    ? new DeployerConfig { GitHub = packageOnlyConfig }
+                    ? new DeployerConfig { GitHub = packageOnlyConfig, Android = config.Android, Godot = config.Godot }
                     : config;
                 var androidProjects = CollectAndroidProjectPaths(effectiveConfig, configDir);
                 if (androidProjects.Count > 0)
@@ -149,7 +158,7 @@ public class DeploymentOrchestrator
 
                 if (options.PackageOnly)
                 {
-                    return await GeneratePackagesOnly(packageOnlyConfig!, configDir, version, logger);
+                    return await GeneratePackagesOnly(packageOnlyConfig!, configDir, version, effectiveConfig.Godot, effectiveConfig.Android?.Signing, logger);
                 }
 
                 // NuGet deployment
@@ -185,7 +194,7 @@ public class DeploymentOrchestrator
                         ("owner", config.GitHub.Owner ?? ""),
                         ("repo", config.GitHub.Repo ?? ""),
                         ("version", version));
-                    var githubResult = await DeployGitHub(config.GitHub, configDir, version, options, logger);
+                    var githubResult = await DeployGitHub(config.GitHub, configDir, version, options, config.Godot, config.Android?.Signing, logger);
                     if (githubResult.IsFailure)
                     {
                         githubPhase.MarkFailure();
@@ -244,11 +253,13 @@ public class DeploymentOrchestrator
         string configDir,
         string version,
         DeployOptions options,
+        GodotConfig? godotConfig,
+        AndroidSigningConfig? defaultAndroidSigning,
         ILogger logger)
     {
         logger.Information("Deploying version {Version}", version);
 
-        var packagesResult = await GeneratePackages(config, configDir, version, logger);
+        var packagesResult = await GeneratePackages(config, configDir, version, godotConfig, defaultAndroidSigning, logger);
         if (packagesResult.IsFailure)
         {
             return Result.Failure(packagesResult.Error);
@@ -270,9 +281,11 @@ public class DeploymentOrchestrator
         GitHubConfig config,
         string configDir,
         string version,
+        GodotConfig? godotConfig,
+        AndroidSigningConfig? defaultAndroidSigning,
         ILogger logger)
     {
-        var packagesResult = await GeneratePackages(config, configDir, version, logger);
+        var packagesResult = await GeneratePackages(config, configDir, version, godotConfig, defaultAndroidSigning, logger);
         if (packagesResult.IsFailure)
         {
             return Result.Failure(packagesResult.Error);
@@ -294,6 +307,8 @@ public class DeploymentOrchestrator
         GitHubConfig config,
         string configDir,
         string version,
+        GodotConfig? godotConfig,
+        AndroidSigningConfig? defaultAndroidSigning,
         ILogger logger)
     {
         // Use custom output directory if specified, otherwise use config directory.
@@ -324,6 +339,22 @@ public class DeploymentOrchestrator
                 : Path.Combine(configDir, projectConfig.Project);
 
             logger.Debug("Processing project: {Project}", projectPath);
+
+            if (GodotProjectDetector.IsGodotProject(projectPath))
+            {
+                await GenerateGodotPackages(
+                    projectConfig,
+                    projectPath,
+                    configDir,
+                    version,
+                    outputDir,
+                    godotConfig,
+                    defaultAndroidSigning,
+                    packages,
+                    errors,
+                    logger);
+                continue;
+            }
 
             var applicationInfoResult = await applicationInfoProvider.Resolve(projectPath);
             if (applicationInfoResult.IsFailure)
@@ -373,6 +404,292 @@ public class DeploymentOrchestrator
         DisposePackages(packages);
         return Result.Failure<List<GeneratedPackage>>($"Package generation failed: {string.Join("; ", errors)}");
     }
+
+    private async Task GenerateGodotPackages(
+        ProjectPackagesConfig projectConfig,
+        string projectPath,
+        string configDir,
+        string version,
+        string outputDir,
+        GodotConfig? godotConfig,
+        AndroidSigningConfig? defaultAndroidSigning,
+        List<GeneratedPackage> packages,
+        List<string> errors,
+        ILogger logger)
+    {
+        var metadataResult = GodotProjectParser.Parse(projectPath);
+        if (metadataResult.IsFailure)
+        {
+            var error = $"Failed to parse Godot project {projectPath}: {metadataResult.Error}";
+            logger.Error("{Error}", error);
+            errors.Add(error);
+            return;
+        }
+
+        var metadata = metadataResult.Value;
+        var applicationInfo = metadata.ToApplicationInfo() with
+        {
+            Version = new ResolvedValue<string>(version, ApplicationInfoSource.Override)
+        };
+
+        Result<GodotToolchain> toolchainResult;
+        using (var prereqPhase = phases.BeginPhase("godot.prereqs",
+                   ("project", metadata.DisplayName)))
+        {
+            toolchainResult = await godotToolchainInstaller.Ensure(metadata, godotConfig, logger);
+            if (toolchainResult.IsFailure)
+            {
+                prereqPhase.MarkFailure();
+            }
+        }
+
+        if (toolchainResult.IsFailure)
+        {
+            var error = $"Godot prerequisites failed for {projectPath}: {toolchainResult.Error}";
+            logger.Error("{Error}", error);
+            errors.Add(error);
+            return;
+        }
+
+        var toolchain = toolchainResult.Value;
+
+        if (projectConfig.BeforeExport is { Count: > 0 })
+        {
+            using var hookPhase = phases.BeginPhase("godot.before_export",
+                ("project", metadata.DisplayName));
+            var hookResult = await godotExporter.RunBeforeExportHooksAsync(
+                projectConfig.BeforeExport,
+                configDir,
+                metadata.ProjectDirectory,
+                logger);
+            if (hookResult.IsFailure)
+            {
+                hookPhase.MarkFailure();
+                logger.Error("{Error}", hookResult.Error);
+                errors.Add(hookResult.Error);
+                return;
+            }
+        }
+
+        using (var importPhase = phases.BeginPhase("godot.import",
+                   ("project", metadata.DisplayName)))
+        {
+            var importResult = await godotExporter.ImportProjectAsync(toolchain, metadata, logger);
+            if (importResult.IsFailure)
+            {
+                importPhase.MarkFailure();
+                logger.Error("{Error}", importResult.Error);
+                errors.Add(importResult.Error);
+                return;
+            }
+        }
+
+        var desktopJobs = new List<(GodotExportPlatform Platform, PackageGenerationJob Job)>();
+
+        foreach (var formatConfig in projectConfig.Formats)
+        {
+            var packageType = formatConfig.GetPackageType();
+
+            if (packageType is PackageType.Apk or PackageType.Aab)
+            {
+                using var pkgPhase = phases.BeginPhase(PackageGeneratePhaseName(packageType, Architecture.X64),
+                    ("project", applicationInfo.AssemblyName.Value),
+                    ("type", packageType.ToString()),
+                    ("arch", Architecture.X64.ToString()));
+
+                var effectiveSigning = formatConfig.Signing ?? defaultAndroidSigning;
+                var androidResult = await godotExporter.ExportAndroidAsync(
+                    toolchain,
+                    metadata,
+                    applicationInfo,
+                    packageType,
+                    projectConfig.AndroidPackageName,
+                    effectiveSigning,
+                    outputDir,
+                    logger);
+
+                if (androidResult.IsSuccess)
+                {
+                    pkgPhase.AddEndAttribute("file", androidResult.Value.FileName);
+                    packages.Add(androidResult.Value);
+                }
+                else
+                {
+                    pkgPhase.MarkFailure();
+                    var error = $"Failed to generate {packageType} for {applicationInfo.DisplayName.Value}: {androidResult.Error}";
+                    logger.Error("{Error}", error);
+                    errors.Add(error);
+                }
+
+                continue;
+            }
+
+            if (packageType == PackageType.WindowsSingleFile)
+            {
+                if (metadata.UsesDotNet)
+                {
+                    var error = "Package type 'windows-single-file' is not supported for Godot .NET (C#) projects because they require the sibling data_* directory. Use 'windows-zip' or 'exe-setup' instead.";
+                    logger.Error("{Error}", error);
+                    errors.Add(error);
+                    continue;
+                }
+
+                foreach (var arch in formatConfig.GetArchitectures())
+                {
+                    await GenerateGodotWindowsSingleFile(toolchain, metadata, applicationInfo, arch, outputDir, packages, errors, logger);
+                }
+
+                continue;
+            }
+
+            var platform = MapGodotDesktopPlatform(packageType);
+            if (platform is null)
+            {
+                var error = $"Package type '{packageType}' is not supported for Godot projects.";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            var generator = generatorFactory.GetGenerator(formatConfig);
+            if (generator is not IPublishedProjectPackageGenerator publishedGenerator)
+            {
+                var error = $"Package type '{packageType}' does not support packaging exported Godot directories.";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            foreach (var arch in formatConfig.GetArchitectures())
+            {
+                desktopJobs.Add((platform.Value, new PackageGenerationJob(projectPath, packageType, arch, applicationInfo, publishedGenerator)));
+            }
+        }
+
+        foreach (var group in desktopJobs.GroupBy(item => (item.Platform, item.Job.Architecture)))
+        {
+            var (platform, arch) = group.Key;
+            var contextResult = ProjectPackagingContext.FromApplicationInfo(applicationInfo, logger);
+            if (contextResult.IsFailure)
+            {
+                var error = $"Failed to create packaging context from {projectPath}: {contextResult.Error}";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            var exportPhase = phases.BeginPhase($"package.export.godot.{platform.ToString().ToLowerInvariant()}.{arch.ToString().ToLowerInvariant()}",
+                ("project", metadata.DisplayName),
+                ("platform", platform.ToString()),
+                ("arch", arch.ToString()));
+
+            var exportResult = await godotExporter.ExportDesktopAsync(
+                toolchain,
+                metadata,
+                applicationInfo,
+                platform,
+                arch,
+                embedPck: false,
+                logger);
+
+            if (exportResult.IsFailure)
+            {
+                exportPhase.MarkFailure();
+                exportPhase.Dispose();
+                var error = $"Failed to export Godot {platform} ({arch}) for {metadata.DisplayName}: {exportResult.Error}";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            exportPhase.Dispose();
+            using var exportedContainer = exportResult.Value;
+            foreach (var (_, job) in group)
+            {
+                await GeneratePackageFromPublished(exportedContainer, contextResult.Value, job, outputDir, packages, errors, logger);
+            }
+        }
+    }
+
+    private async Task GenerateGodotWindowsSingleFile(
+        GodotToolchain toolchain,
+        GodotProjectMetadata metadata,
+        ApplicationInfo applicationInfo,
+        Architecture arch,
+        string outputDir,
+        List<GeneratedPackage> packages,
+        List<string> errors,
+        ILogger logger)
+    {
+        using var pkgPhase = phases.BeginPhase(PackageGeneratePhaseName(PackageType.WindowsSingleFile, arch),
+            ("project", applicationInfo.AssemblyName.Value),
+            ("type", PackageType.WindowsSingleFile.ToString()),
+            ("arch", arch.ToString()));
+
+        var exportResult = await godotExporter.ExportDesktopAsync(
+            toolchain,
+            metadata,
+            applicationInfo,
+            GodotExportPlatform.Windows,
+            arch,
+            embedPck: true,
+            logger);
+
+        if (exportResult.IsFailure)
+        {
+            pkgPhase.MarkFailure();
+            var error = $"Failed to export Godot windows-single-file ({arch}) for {metadata.DisplayName}: {exportResult.Error}";
+            logger.Error("{Error}", error);
+            errors.Add(error);
+            return;
+        }
+
+        using var exported = exportResult.Value;
+        var exeName = $"{applicationInfo.ExecutableName.Value}.exe";
+        var exeResource = exported.Resources.FirstOrDefault(r =>
+            string.Equals(r.Name, exeName, StringComparison.OrdinalIgnoreCase));
+
+        if (exeResource is null)
+        {
+            pkgPhase.MarkFailure();
+            var error = $"Godot single-file export did not produce expected executable '{exeName}'.";
+            logger.Error("{Error}", error);
+            errors.Add(error);
+            return;
+        }
+
+        var fileName = PackageNaming.GetFileName(applicationInfo.DisplayName.Value, applicationInfo.Version.Value, PackageType.WindowsSingleFile, arch);
+        var outputFile = Path.Combine(outputDir, fileName);
+
+        await using (var fs = new FileStream(outputFile, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            var writeResult = await exeResource.WriteTo(fs);
+            if (writeResult.IsFailure)
+            {
+                pkgPhase.MarkFailure();
+                var error = $"Failed to write '{outputFile}': {writeResult.Error}";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                return;
+            }
+        }
+
+        pkgPhase.AddEndAttribute("file", fileName);
+        packages.Add(new GeneratedPackage
+        {
+            FileName = fileName,
+            Type = PackageType.WindowsSingleFile,
+            Architecture = arch,
+            Content = PackageContent.FromFile(outputFile)
+        });
+    }
+
+    private static GodotExportPlatform? MapGodotDesktopPlatform(PackageType packageType) => packageType switch
+    {
+        PackageType.AppImage or PackageType.Deb or PackageType.Rpm => GodotExportPlatform.Linux,
+        PackageType.WindowsZip or PackageType.ExeSetup or PackageType.ExeSfx or PackageType.Msix => GodotExportPlatform.Windows,
+        _ => null
+    };
 
     private async Task GenerateSharedPublishGroup(
         PackagePublishPlan plan,

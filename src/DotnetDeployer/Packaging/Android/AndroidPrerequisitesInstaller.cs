@@ -117,6 +117,75 @@ public class AndroidPrerequisitesInstaller
     }
 
     /// <summary>
+    /// Ensures a specific Android platform API level and build-tools version are present
+    /// in the already-provisioned Android SDK (e.g. Godot's Gradle template may require
+    /// <c>platforms;android-35</c> and <c>build-tools;35.0.1</c> while the .NET SDK defaults
+    /// to API 36).
+    /// </summary>
+    public async Task<Result> EnsureSdkPackages(int? apiLevel, string? buildToolsVersion, ILogger logger)
+    {
+        if (apiLevel is null && string.IsNullOrWhiteSpace(buildToolsVersion))
+        {
+            return Result.Success();
+        }
+
+        var sdkDir = ResolveSdkDir();
+        var missing = new List<string>();
+
+        if (apiLevel is not null)
+        {
+            var platformDir = IOPath.Combine(sdkDir, "platforms", $"android-{apiLevel}");
+            if (!Directory.Exists(platformDir))
+            {
+                missing.Add($"\"platforms;android-{apiLevel}\"");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(buildToolsVersion))
+        {
+            var btDir = IOPath.Combine(sdkDir, "build-tools", buildToolsVersion);
+            if (!Directory.Exists(btDir))
+            {
+                missing.Add($"\"build-tools;{buildToolsVersion}\"");
+            }
+        }
+
+        if (missing.Count == 0)
+        {
+            return Result.Success();
+        }
+
+        var jdkDirResult = await EnsureJdk(logger);
+        if (jdkDirResult.IsFailure)
+        {
+            return Result.Failure(jdkDirResult.Error);
+        }
+
+        var sdkmanager = await EnsureCmdlineTools(sdkDir, logger);
+        if (sdkmanager.IsFailure)
+        {
+            return Result.Failure(sdkmanager.Error);
+        }
+
+        logger.Information("Installing additional Android SDK packages required by Godot: {Packages}", string.Join(", ", missing));
+
+        var licResult = await RunSdkManager(sdkmanager.Value, jdkDirResult.Value, sdkDir, "--licenses", logger,
+            stdin: string.Concat(Enumerable.Repeat("y\n", 30)));
+        if (licResult.IsFailure)
+        {
+            return Result.Failure($"Failed to accept Android SDK licenses: {licResult.Error}");
+        }
+
+        var installResult = await RunSdkManager(sdkmanager.Value, jdkDirResult.Value, sdkDir, string.Join(" ", missing), logger);
+        if (installResult.IsFailure)
+        {
+            return Result.Failure($"Failed to install Android SDK packages ({string.Join(", ", missing)}): {installResult.Error}");
+        }
+
+        return Result.Success();
+    }
+
+    /// <summary>
     /// Picks the first project from <paramref name="configuredProjects"/>
     /// whose target framework looks like <c>net*-android</c>, or any of them
     /// as a fallback (the InstallAndroidDependencies target only needs

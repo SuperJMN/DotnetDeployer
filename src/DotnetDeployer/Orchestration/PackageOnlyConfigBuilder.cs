@@ -45,7 +45,9 @@ public static class PackageOnlyConfigBuilder
                 new ProjectPackagesConfig
                 {
                     Project = selectedProject.Project,
-                    Formats = formats
+                    Formats = formats,
+                    BeforeExport = selectedProject.BeforeExport,
+                    AndroidPackageName = selectedProject.AndroidPackageName
                 }
             ]
         };
