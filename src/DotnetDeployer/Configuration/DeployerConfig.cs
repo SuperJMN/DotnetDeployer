@@ -21,4 +21,7 @@ public class DeployerConfig
 
     [YamlMember(Alias = "android")]
     public AndroidConfig? Android { get; set; }
+
+    [YamlMember(Alias = "godot")]
+    public GodotConfig? Godot { get; set; }
 }

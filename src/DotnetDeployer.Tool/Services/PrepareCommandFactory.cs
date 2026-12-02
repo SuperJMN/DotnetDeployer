@@ -1,20 +1,23 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using DotnetDeployer.Configuration;
+using DotnetDeployer.Domain;
 using DotnetDeployer.Packaging.Android;
+using DotnetDeployer.Packaging.Godot;
 using Serilog;
 
 namespace DotnetDeployer.Tool.Services;
 
 /// <summary>
 /// <c>dotnetdeployer prepare</c>: installs the toolchains that the projects in a directory
-/// need to build (today, the Android SDK and a JDK for Android projects) without packaging
-/// or publishing anything. Build hosts such as Fleet workers run it before a plain
-/// <c>dotnet build</c>/<c>dotnet test</c> and read the toolchain locations from
-/// <c>--env-file</c>.
+/// need to build (Android SDK + JDK for Android projects, and Godot + export templates for
+/// Godot projects) without packaging or publishing anything. Build hosts such as Fleet
+/// workers run it before a plain <c>dotnet build</c>/<c>dotnet test</c> and read the
+/// toolchain locations from <c>--env-file</c>.
 /// </summary>
 internal static class PrepareCommandFactory
 {
-    private static readonly string[] ToolchainVariables = ["JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT"];
+    private static readonly string[] AndroidToolchainVariables = ["JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT"];
 
     public static Command Create(ILogger logger)
     {
@@ -37,15 +40,60 @@ internal static class PrepareCommandFactory
             var directory = parseResult.GetValue(directoryOption)?.FullName ?? Directory.GetCurrentDirectory();
             var envFile = parseResult.GetValue(envFileOption);
 
-            var androidProjects = AndroidProjectDiscovery.Find(directory);
-            if (androidProjects.Count == 0)
+            var deployerConfig = TryLoadDeployerConfig(directory, logger);
+            var androidProjects = AndroidProjectDiscovery.Find(directory).ToList();
+            var godotProjects = GodotProjectDetector.FindProjects(directory);
+            var extraEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            var godotNeedsAndroid = false;
+            if (godotProjects.Count > 0)
             {
-                logger.Information("No Android projects found under {Directory}; nothing to prepare.", directory);
+                logger.Information("Preparing Godot toolchain for {Count} Godot project(s).", godotProjects.Count);
+                var godotInstaller = new GodotToolchainInstaller();
+                foreach (var godotProject in godotProjects)
+                {
+                    var metadataResult = GodotProjectParser.Parse(godotProject);
+                    if (metadataResult.IsFailure)
+                    {
+                        logger.Error("Could not parse Godot project {Project}: {Error}", godotProject, metadataResult.Error);
+                        return 1;
+                    }
+
+                    var toolchainResult = await godotInstaller.Ensure(metadataResult.Value, deployerConfig?.Godot, logger);
+                    if (toolchainResult.IsFailure)
+                    {
+                        logger.Error("Could not prepare Godot toolchain: {Error}", toolchainResult.Error);
+                        return 1;
+                    }
+
+                    extraEnv["GODOT"] = toolchainResult.Value.ExecutablePath;
+                    extraEnv["GODOT_TEMPLATES"] = toolchainResult.Value.TemplatesDirectory;
+
+                    var presetsPath = Path.Combine(metadataResult.Value.ProjectDirectory, "export_presets.cfg");
+                    if (File.Exists(presetsPath) && GodotExportPresets.HasAndroidPreset(File.ReadAllText(presetsPath)))
+                    {
+                        godotNeedsAndroid = true;
+                    }
+                }
             }
-            else
+
+            if (!godotNeedsAndroid && deployerConfig?.GitHub?.Packages is { Count: > 0 } configuredPackages)
             {
-                logger.Information("Preparing the Android toolchain for {Count} Android project(s).", androidProjects.Count);
-                var result = await new AndroidPrerequisitesInstaller().Ensure(androidProjects[0], logger);
+                godotNeedsAndroid = configuredPackages.Any(pkg =>
+                    GodotProjectDetector.IsGodotProject(pkg.Project)
+                    && pkg.Formats.Any(f => f.GetPackageType() is PackageType.Apk or PackageType.Aab));
+            }
+
+            var needsAndroid = androidProjects.Count > 0 || godotNeedsAndroid;
+            if (!needsAndroid && godotProjects.Count == 0)
+            {
+                logger.Information("No Android or Godot projects found under {Directory}; nothing to prepare.", directory);
+            }
+            else if (needsAndroid)
+            {
+                var anchorProject = androidProjects.FirstOrDefault() ?? godotProjects.FirstOrDefault() ?? directory;
+                logger.Information("Preparing the Android toolchain.");
+                var result = await new AndroidPrerequisitesInstaller().Ensure(anchorProject, logger);
                 if (result.IsFailure)
                 {
                     logger.Error("Could not prepare the Android toolchain: {Error}", result.Error);
@@ -54,7 +102,9 @@ internal static class PrepareCommandFactory
             }
 
             if (envFile is not null)
-                await WriteEnvFile(envFile, androidProjects.Count > 0);
+            {
+                await WriteEnvFile(envFile, needsAndroid, extraEnv);
+            }
 
             return 0;
         });
@@ -62,14 +112,46 @@ internal static class PrepareCommandFactory
         return command;
     }
 
-    private static async Task WriteEnvFile(FileInfo envFile, bool includeAndroidToolchain)
+    private static DeployerConfig? TryLoadDeployerConfig(string directory, ILogger logger)
     {
-        var lines = includeAndroidToolchain
-            ? ToolchainVariables
+        var configPath = Path.Combine(directory, "deployer.yaml");
+        if (!File.Exists(configPath))
+        {
+            return null;
+        }
+
+        var read = new ConfigReader().Read(configPath);
+        if (read.IsFailure)
+        {
+            logger.Warning("Could not parse {ConfigPath} during prepare: {Error}", configPath, read.Error);
+            return null;
+        }
+
+        return read.Value;
+    }
+
+    private static async Task WriteEnvFile(
+        FileInfo envFile,
+        bool includeAndroidToolchain,
+        IReadOnlyDictionary<string, string> extraVariables)
+    {
+        var lines = new List<string>();
+
+        if (includeAndroidToolchain)
+        {
+            lines.AddRange(AndroidToolchainVariables
                 .Select(name => (Name: name, Value: Environment.GetEnvironmentVariable(name)))
                 .Where(variable => !string.IsNullOrEmpty(variable.Value))
-                .Select(variable => $"{variable.Name}={variable.Value}")
-            : [];
+                .Select(variable => $"{variable.Name}={variable.Value}"));
+        }
+
+        foreach (var (name, value) in extraVariables)
+        {
+            if (!string.IsNullOrEmpty(value))
+            {
+                lines.Add($"{name}={value}");
+            }
+        }
 
         envFile.Directory?.Create();
         await File.WriteAllLinesAsync(envFile.FullName, lines);

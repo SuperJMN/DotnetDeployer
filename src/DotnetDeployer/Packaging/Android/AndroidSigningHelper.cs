@@ -86,6 +86,14 @@ public sealed class AndroidSigningHelper : IDisposable
 
     public bool IsConfigured => keystorePath is not null;
 
+    public string? KeystorePath => keystorePath;
+
+    public string? KeyAlias => keyAlias;
+
+    public string? StorePassword => storePassword;
+
+    public string? KeyPassword => keyPassword;
+
     public string GetSigningArgs()
     {
         if (keystorePath is null) return "";

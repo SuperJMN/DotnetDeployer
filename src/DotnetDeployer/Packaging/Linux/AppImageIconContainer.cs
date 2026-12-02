@@ -1,4 +1,5 @@
 using CSharpFunctionalExtensions;
+using DotnetDeployer.Packaging.Godot;
 using DotnetProjectKit;
 using Serilog;
 using Zafiro.DivineBytes;
@@ -33,6 +34,11 @@ internal static class AppImageIconContainer
 
     private static Maybe<string> ResolveAppImageIcon(string projectPath, ApplicationInfo applicationInfo)
     {
+        if (GodotProjectDetector.IsGodotProject(projectPath))
+        {
+            return Maybe<string>.From(applicationInfo.Icon?.Path);
+        }
+
         var projectFile = new FileInfo(projectPath);
         var appImageIcon = new ProjectAssetResolver()
             .ResolveIcon(projectFile, applicationInfo.Metadata, IsDirectAppImageIcon);
