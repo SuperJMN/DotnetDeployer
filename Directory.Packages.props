@@ -3,8 +3,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <DotnetPackagingVersion>11.0.0</DotnetPackagingVersion>
-    <DotnetProjectKitVersion>0.0.4</DotnetProjectKitVersion>
+    <DotnetPackagingVersion>11.0.3</DotnetPackagingVersion>
+    <DotnetProjectKitVersion>0.0.6</DotnetProjectKitVersion>
     <ZafiroVersion>48.0.1</ZafiroVersion>
   </PropertyGroup>
   <ItemGroup>
