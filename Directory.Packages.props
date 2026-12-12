@@ -3,9 +3,9 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageFloatingVersionsEnabled>true</CentralPackageFloatingVersionsEnabled>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
-    <DotnetPackagingVersion>10.1.39</DotnetPackagingVersion>
+    <DotnetPackagingVersion>11.0.0</DotnetPackagingVersion>
     <DotnetProjectKitVersion>0.0.4</DotnetProjectKitVersion>
-    <ZafiroVersion>47.1.2</ZafiroVersion>
+    <ZafiroVersion>48.0.1</ZafiroVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="CSharpFunctionalExtensions" Version="3.7.0" />
@@ -19,7 +19,7 @@
     <PackageVersion Include="DotnetPackaging.Rpm" Version="$(DotnetPackagingVersion)" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
     <PackageVersion Include="Octokit" Version="14.*" />
-    <PackageVersion Include="Serilog" Version="4.3.1" />
+    <PackageVersion Include="Serilog" Version="4.4.2" />
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.*" />
     <PackageVersion Include="System.CommandLine" Version="2.0.7" />
     <PackageVersion Include="YamlDotNet" Version="17.1.0" />

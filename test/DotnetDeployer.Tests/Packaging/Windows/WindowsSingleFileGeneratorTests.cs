@@ -23,8 +23,8 @@ public sealed class WindowsSingleFileGeneratorTests
             Assert.True(context.IsSuccess, context.IsFailure ? context.Error : "");
             var published = new RootContainer(
                 [
-                    new NamedByteSource("retrosharp.exe", ByteSource.FromBytes([1, 2, 3])),
-                    new NamedByteSource("retrosharp.pdb", ByteSource.FromBytes([4, 5]))
+                    new Resource("retrosharp.exe", ByteSource.FromBytes([1, 2, 3])),
+                    new Resource("retrosharp.pdb", ByteSource.FromBytes([4, 5]))
                 ],
                 Enumerable.Empty<INamedContainer>());
             var generator = new WindowsSingleFileGenerator();
@@ -61,7 +61,7 @@ public sealed class WindowsSingleFileGeneratorTests
             var context = ProjectPackagingContext.FromProject(projectPath, Log.Logger);
             Assert.True(context.IsSuccess, context.IsFailure ? context.Error : "");
             var published = new RootContainer(
-                [new NamedByteSource("other.exe", ByteSource.FromBytes([1, 2, 3]))],
+                [new Resource("other.exe", ByteSource.FromBytes([1, 2, 3]))],
                 Enumerable.Empty<INamedContainer>());
 
             var result = await new WindowsSingleFileGenerator().GenerateFromPublishedProject(
