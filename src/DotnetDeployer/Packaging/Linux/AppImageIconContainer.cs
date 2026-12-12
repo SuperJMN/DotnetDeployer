@@ -58,19 +58,19 @@ internal static class AppImageIconContainer
     {
         if (string.Equals(IOPath.GetExtension(iconPath), ".png", StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Success<INamedByteSource>(new NamedByteSource("icon.png", DotnetPackaging.FileByteSource.OpenRead(iconPath)));
+            return Result.Success<INamedByteSource>(new Resource("icon.png", DotnetPackaging.FileByteSource.OpenRead(iconPath)));
         }
 
         if (string.Equals(IOPath.GetExtension(iconPath), ".svg", StringComparison.OrdinalIgnoreCase))
         {
-            return Result.Success<INamedByteSource>(new NamedByteSource("icon.svg", DotnetPackaging.FileByteSource.OpenRead(iconPath)));
+            return Result.Success<INamedByteSource>(new Resource("icon.svg", DotnetPackaging.FileByteSource.OpenRead(iconPath)));
         }
 
         try
         {
             var iconResult = await DotnetPackaging.Icon.FromByteSource(DotnetPackaging.FileByteSource.OpenRead(iconPath));
             return iconResult
-                .Map(icon => (INamedByteSource)new NamedByteSource("icon.png", icon))
+                .Map(icon => (INamedByteSource)new Resource("icon.png", icon))
                 .MapError(error => $"Unable to load AppImage icon '{iconPath}': {error}");
         }
         catch (Exception ex)

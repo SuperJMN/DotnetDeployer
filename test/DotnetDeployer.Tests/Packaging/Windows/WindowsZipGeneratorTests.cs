@@ -24,8 +24,8 @@ public sealed class WindowsZipGeneratorTests
             Assert.True(context.IsSuccess, context.IsFailure ? context.Error : "");
             var published = new RootContainer(
                 [
-                    new NamedByteSource("retrosharp.exe", ByteSource.FromBytes([1, 2, 3])),
-                    new NamedByteSource("retrosharp.dll", ByteSource.FromBytes([4, 5]))
+                    new Resource("retrosharp.exe", ByteSource.FromBytes([1, 2, 3])),
+                    new Resource("retrosharp.dll", ByteSource.FromBytes([4, 5]))
                 ],
                 Enumerable.Empty<INamedContainer>());
 

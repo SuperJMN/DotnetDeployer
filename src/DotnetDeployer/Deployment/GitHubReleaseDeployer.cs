@@ -6,6 +6,7 @@ using DotnetDeployer.Domain;
 using DotnetDeployer.Orchestration;
 using Octokit;
 using Serilog;
+using Zafiro.DivineBytes;
 using DeployerPackageType = DotnetDeployer.Domain.PackageType;
 
 namespace DotnetDeployer.Deployment;
@@ -104,16 +105,11 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
                     {
                         logger.Information("Uploading {FileName}...", package.FileName);
 
-                        // Read content using the byte source's observable
                         using var ms = new MemoryStream();
-                        var tcs = new TaskCompletionSource<bool>();
+                        var read = await package.Content.WriteTo(ms);
+                        if (read.IsFailure)
+                            throw new InvalidOperationException($"Failed to read {package.FileName}: {read.Error}");
 
-                        package.Content.Bytes.Subscribe(
-                            chunk => ms.Write(chunk, 0, chunk.Length),
-                            ex => tcs.TrySetException(ex),
-                            () => tcs.TrySetResult(true));
-
-                        await tcs.Task;
                         ms.Position = 0;
                         var sizeBytes = ms.Length;
                         uploadPhase.AddEndAttribute("size_bytes", sizeBytes);
