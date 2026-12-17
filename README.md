@@ -222,9 +222,10 @@ architecture (required when the format builds several):
   updateInformation: "gh-releases-zsync|me|other-repo|latest|MyApp-*-{arch}.AppImage.zsync"
 ```
 
-The release is not created if a pattern would also match another AppImage of
-the release (such as `Calculator-*` and `FIFOCalculator`), or if an updatable
-AppImage name has characters GitHub would rename (only letters, digits and
+The release is not created if two packages share a file name, if a pattern
+would also match another asset of the release (such as `Calculator-*` and
+`FIFOCalculator`), or if an AppImage that updates from this repository has a
+name with characters GitHub would rename (only letters, digits and
 `. _ - + @` are kept). See [AGENTS.md](AGENTS.md#appimage-updates) for details.
 
 ---

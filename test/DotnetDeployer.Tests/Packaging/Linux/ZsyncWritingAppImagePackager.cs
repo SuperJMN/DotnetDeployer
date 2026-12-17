@@ -11,7 +11,8 @@ namespace DotnetDeployer.Tests.Packaging.Linux;
 /// Stands in for DotnetPackaging's AppImage packager, which downloads the AppImage runtime. Like the real one, it
 /// writes the AppImage and, when the AppImage carries update information, the .zsync beside it as &lt;output&gt;.zsync.
 /// </summary>
-internal sealed class ZsyncWritingAppImagePackager : IAppImagePublishedProjectPackager
+/// <param name="writesZsync">False to stand in for a packager that forgets the .zsync.</param>
+internal sealed class ZsyncWritingAppImagePackager(bool writesZsync = true) : IAppImagePublishedProjectPackager
 {
     private readonly List<string?> updateInformation = [];
 
@@ -28,7 +29,7 @@ internal sealed class ZsyncWritingAppImagePackager : IAppImagePublishedProjectPa
         updateInformation.Add(embedded.GetValueOrDefault());
 
         await File.WriteAllTextAsync(outputPath, "appimage");
-        if (embedded.HasValue)
+        if (embedded.HasValue && writesZsync)
         {
             await File.WriteAllTextAsync(outputPath + ".zsync", "zsync for " + System.IO.Path.GetFileName(outputPath));
         }

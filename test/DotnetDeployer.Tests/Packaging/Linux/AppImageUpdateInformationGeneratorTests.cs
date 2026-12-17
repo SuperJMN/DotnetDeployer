@@ -63,6 +63,20 @@ public sealed class AppImageUpdateInformationGeneratorTests : IDisposable
         Assert.Empty(package.Sidecars);
     }
 
+    [Fact]
+    public async Task AppImage_with_update_information_but_no_zsync_written_fails()
+    {
+        var packager = new ZsyncWritingAppImagePackager(writesZsync: false);
+        var policy = new PackageFormatConfig { Type = "appimage" }
+            .GetAppImageUpdatePolicy(new GitHubReleaseTarget("SuperJMN", "Calculator", Prerelease: false)).Value;
+        var generator = new AppImageGenerator(policy, publisher: null, packager);
+
+        var result = await Generate(generator);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("Calculator-1.2.3-x86_64.AppImage.zsync", result.Error, StringComparison.Ordinal);
+    }
+
     private async Task<Result<GeneratedPackage>> Generate(AppImageGenerator generator)
     {
         var projectPath = IOPath.Combine(tempDir, "Calculator.csproj");

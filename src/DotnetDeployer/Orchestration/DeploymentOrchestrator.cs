@@ -420,8 +420,16 @@ public class DeploymentOrchestrator
             foreach (var formatConfig in projectConfig.Formats)
             {
                 var packageType = formatConfig.GetPackageType();
-                var generator = generatorFactory.GetGenerator(formatConfig, releaseTarget);
+                var generatorResult = generatorFactory.GetGenerator(formatConfig, releaseTarget);
+                if (generatorResult.IsFailure)
+                {
+                    var error = $"Cannot generate {packageType} packages for {projectPath}: {generatorResult.Error}";
+                    logger.Error("{Error}", error);
+                    errors.Add(error);
+                    continue;
+                }
 
+                var generator = generatorResult.Value;
                 foreach (var arch in formatConfig.GetArchitectures())
                 {
                     if (generator is IPublishedProjectPackageGenerator publishedProjectGenerator)
@@ -597,8 +605,16 @@ public class DeploymentOrchestrator
                 continue;
             }
 
-            var generator = generatorFactory.GetGenerator(formatConfig, releaseTarget);
-            if (generator is not IPublishedProjectPackageGenerator publishedGenerator)
+            var generatorResult = generatorFactory.GetGenerator(formatConfig, releaseTarget);
+            if (generatorResult.IsFailure)
+            {
+                var error = $"Cannot generate {packageType} packages for {projectPath}: {generatorResult.Error}";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            if (generatorResult.Value is not IPublishedProjectPackageGenerator publishedGenerator)
             {
                 var error = $"Package type '{packageType}' does not support packaging exported Godot directories.";
                 logger.Error("{Error}", error);

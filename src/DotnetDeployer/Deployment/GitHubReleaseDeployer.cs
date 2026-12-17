@@ -17,10 +17,18 @@ namespace DotnetDeployer.Deployment;
 public class GitHubReleaseDeployer : IGitHubReleaseDeployer
 {
     private readonly IPhaseReporter phases;
+    private readonly Uri apiAddress;
 
-    public GitHubReleaseDeployer(IPhaseReporter? phaseReporter = null)
+    public GitHubReleaseDeployer(IPhaseReporter? phaseReporter = null) : this(phaseReporter, GitHubClient.GitHubApiUrl)
+    {
+    }
+
+    /// <param name="phaseReporter">Receives the phases of the deployment.</param>
+    /// <param name="apiAddress">The GitHub API to talk to; tests point it to a local server.</param>
+    internal GitHubReleaseDeployer(IPhaseReporter? phaseReporter, Uri apiAddress)
     {
         this.phases = phaseReporter ?? NullPhaseReporter.Instance;
+        this.apiAddress = apiAddress;
     }
 
     public async Task<Result> Deploy(
@@ -68,7 +76,7 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
                 return;
             }
 
-            var client = new GitHubClient(new ProductHeaderValue("DotnetDeployer"))
+            var client = new GitHubClient(new ProductHeaderValue("DotnetDeployer"), apiAddress)
             {
                 Credentials = new Credentials(token)
             };

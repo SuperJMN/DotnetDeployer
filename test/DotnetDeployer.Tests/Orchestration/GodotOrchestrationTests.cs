@@ -306,7 +306,7 @@ public sealed class GodotOrchestrationTests : IDisposable
     {
         private readonly Dictionary<PackageType, IPackageGenerator> byType = generators.ToDictionary(g => g.Type);
 
-        public override IPackageGenerator GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget) => byType[formatConfig.GetPackageType()];
+        public override Result<IPackageGenerator> GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget) => Result.Success(byType[formatConfig.GetPackageType()]);
     }
 
     private sealed class RecordingPublishedGenerator(PackageType type) : IPublishedProjectPackageGenerator

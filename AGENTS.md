@@ -163,19 +163,25 @@ formats:
     updateInformation: "gh-releases-zsync|me|other-repo|latest|MyApp-*-{arch}.AppImage.zsync"
 ```
 
-Before creating the release, DotnetDeployer stops with an error when:
+Before creating the release (and in `--package-only` runs, after packaging),
+DotnetDeployer stops with an error when:
 
-- an AppImage pattern pointing to this repository matches the asset of another
-  AppImage (for example `Calculator-*-x86_64.AppImage.zsync` also matches
+- two packages have the same file name (for example two projects with the same
+  display name), because one would overwrite the other;
+- an AppImage pattern pointing to this repository matches another asset of the
+  release (for example `Calculator-*-x86_64.AppImage.zsync` also matches
   `FIFOCalculator-1.0-x86_64.AppImage.zsync`), or does not match its own `.zsync`;
-- the file name of an AppImage with update information contains characters
-  other than letters `A-Z`/`a-z`, digits and `. _ - + @`, or starts with a dot.
-  GitHub renames such assets (spaces and parentheses become dots), so the
-  pattern would no longer find them, and `| * ? [ ] \` would be read as part
-  of the pattern.
+- an AppImage whose `gh-releases-zsync` update information points to this
+  repository has a file name with characters other than letters `A-Z`/`a-z`,
+  digits and `. _ - + @`, or starting with a dot. GitHub renames such assets
+  (spaces and parentheses become dots), so the pattern would no longer find
+  them, and `| * ? [ ] \` would be read as part of the pattern. Update
+  information that looks elsewhere (a `zsync|` URL or another repository) does
+  not depend on the names in this release and is not checked.
 
-Fix it by renaming the product (its display name), by setting a more specific
-`updateInformation`, or by turning updates off with `updateInformation: false`.
+Fix the update errors by renaming the product (its display name), by setting a
+more specific `updateInformation`, or by turning updates off with
+`updateInformation: false`.
 
 `apk` and `aab` packages contain every Android ABI in a single file; the `arch`
 list does not split them. When the Android project does not set
@@ -648,4 +654,5 @@ base64 -w 0 < your-release.keystore
 | Android keystore invalid base64 | Re-encode with `base64 -w 0 < your.keystore` |
 | Android signing env var missing | Check all `ANDROID_*` vars are mapped in pipeline `env:` block |
 | AppImage update information error | Rename the product, set a more specific `updateInformation` on the `appimage` format, or set it to `false` (see [AppImage updates](#appimage-updates)) |
+| `packages are named '...', so they would overwrite each other` | Give the projects different display names, or remove the repeated format or architecture (`apk` and `aab` names do not include the architecture) |
 | Secret key not found | Ensure `deployer.secrets.yaml` contains the key, or store it with `dotnetdeployer secrets set <key>` |

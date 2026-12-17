@@ -98,6 +98,50 @@ public class ReleaseAssetCheckTests
         Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
     }
 
+    [Fact]
+    public void A_custom_pattern_that_also_matches_the_AppImage_of_another_package_is_rejected()
+    {
+        var packages = new[]
+        {
+            UpdatableAppImage("Calc-1.0-x86_64.AppImage", "gh-releases-zsync|SuperJMN|Tools|latest|[zZ]*"),
+            Package("Zed-1.0-x86_64.AppImage", PackageType.AppImage)
+        };
+
+        var result = ReleaseAssetCheck.Check(packages, Release);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("'Zed-1.0-x86_64.AppImage'", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_custom_pattern_that_also_matches_its_own_AppImage_is_rejected()
+    {
+        var packages = new[]
+        {
+            UpdatableAppImage("Calc-1.0-x86_64.AppImage", "gh-releases-zsync|SuperJMN|Tools|latest|Calc-*")
+        };
+
+        var result = ReleaseAssetCheck.Check(packages, Release);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("'Calc-1.0-x86_64.AppImage'", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Two_packages_with_the_same_file_name_are_rejected()
+    {
+        var packages = new[]
+        {
+            Package("calculator-1.0-android.apk", PackageType.Apk),
+            Package("calculator-1.0-android.apk", PackageType.Apk)
+        };
+
+        var result = ReleaseAssetCheck.Check(packages, Maybe<GitHubReleaseTarget>.None);
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("calculator-1.0-android.apk", result.Error, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("My[App]-1.0-x86_64.AppImage")]
     [InlineData("My*App-1.0-x86_64.AppImage")]
@@ -109,13 +153,41 @@ public class ReleaseAssetCheckTests
     {
         var packages = new[]
         {
-            UpdatableAppImage(appImageName, "zsync|https://example.com/app.AppImage.zsync")
+            UpdatableAppImage(appImageName, "gh-releases-zsync|SuperJMN|Tools|latest|*-1.0-x86_64.AppImage.zsync")
         };
 
         var result = ReleaseAssetCheck.Check(packages, Release);
 
         Assert.True(result.IsFailure);
         Assert.Contains(appImageName, result.Error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("zsync|https://example.com/downloads/app.AppImage.zsync")]
+    [InlineData("gh-releases-zsync|SuperJMN|Elsewhere|latest|Calculadora.*.zsync")]
+    public void Names_are_free_when_the_update_information_does_not_look_for_this_release(string updateInformation)
+    {
+        var packages = new[]
+        {
+            UpdatableAppImage("Calculadora.Básica (Beta)-1.0-x86_64.AppImage", updateInformation)
+        };
+
+        var result = ReleaseAssetCheck.Check(packages, Release);
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
+    }
+
+    [Fact]
+    public void Plus_and_at_signs_are_kept_in_names()
+    {
+        var packages = new[]
+        {
+            UpdatableAppImage("Calc+Plus@Home-1.0-x86_64.AppImage", "gh-releases-zsync|SuperJMN|Tools|latest|Calc+Plus@Home-*-x86_64.AppImage.zsync")
+        };
+
+        var result = ReleaseAssetCheck.Check(packages, Release);
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
     }
 
     [Fact]
@@ -132,7 +204,7 @@ public class ReleaseAssetCheckTests
     }
 
     [Fact]
-    public void Without_a_release_target_only_the_names_are_checked()
+    public void Without_a_release_target_patterns_are_not_matched()
     {
         var packages = new[]
         {

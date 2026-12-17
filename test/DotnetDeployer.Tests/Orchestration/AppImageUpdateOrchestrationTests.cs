@@ -137,6 +137,52 @@ public sealed class AppImageUpdateOrchestrationTests : IDisposable
         Assert.Empty(packager.UpdateInformation);
     }
 
+    [Fact]
+    public async Task Package_only_fails_when_an_update_pattern_also_matches_another_generated_file()
+    {
+        var calculator = await CreateProject("Calculator");
+        var config = Config(
+            new PackageFormatConfig
+            {
+                Type = "appimage",
+                Arch = ["x64"],
+                UpdateInformation = "gh-releases-zsync|SuperJMN|Tools|latest|Calculator-*.AppImage*"
+            },
+            calculator);
+
+        var result = await Run(config, new DeployOptions { PackageOnly = true, OutputDirOverride = Path.Combine(testRoot, "out"), VersionOverride = "1.2.3" });
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("'Calculator-1.2.3-x86_64.AppImage'", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Package_only_rejects_invalid_update_information_even_with_GitHub_releases_disabled()
+    {
+        var calculator = await CreateProject("Calculator");
+        var config = Config(
+            new PackageFormatConfig
+            {
+                Type = "appimage",
+                Arch = ["x64", "arm64"],
+                UpdateInformation = "gh-releases-zsync|SuperJMN|Tools|latest|Calculator-*-x86_64.AppImage.zsync"
+            },
+            calculator);
+        config.GitHub!.Enabled = false;
+
+        var result = await Run(config, new DeployOptions
+        {
+            PackageOnly = true,
+            PackageTargets = [new PackageTarget(PackageType.AppImage, Architecture.X64)],
+            OutputDirOverride = Path.Combine(testRoot, "out"),
+            VersionOverride = "1.2.3"
+        });
+
+        Assert.True(result.IsFailure);
+        Assert.Contains("{arch}", result.Error, StringComparison.Ordinal);
+        Assert.Empty(packager.UpdateInformation);
+    }
+
     private async Task<Result> Run(DeployerConfig config, DeployOptions options)
     {
         var configPath = Path.Combine(testRoot, "deployer.yaml");

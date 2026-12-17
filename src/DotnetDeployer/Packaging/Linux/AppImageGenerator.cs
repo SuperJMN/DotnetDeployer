@@ -21,10 +21,6 @@ public class AppImageGenerator : IPublishedProjectPackageGenerator
     private readonly IPublisher? publisher;
     private readonly IAppImagePublishedProjectPackager packager;
 
-    public AppImageGenerator() : this(AppImageUpdatePolicy.Disabled)
-    {
-    }
-
     /// <param name="updatePolicy">Decides the update information each AppImage embeds; AppImages that carry it get their .zsync as a sidecar.</param>
     public AppImageGenerator(AppImageUpdatePolicy updatePolicy) : this(updatePolicy, null, null)
     {

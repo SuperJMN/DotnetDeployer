@@ -31,8 +31,7 @@ public class PackageGeneratorFactory
 
         generators = new Dictionary<PackageType, IPackageGenerator>
         {
-            // Linux
-            [PackageType.AppImage] = new AppImageGenerator(),
+            // Linux (AppImage generators depend on the format's update information, see GetGenerator)
             [PackageType.Deb] = new DebGenerator(),
             [PackageType.Rpm] = new RpmGenerator(),
 
@@ -52,19 +51,10 @@ public class PackageGeneratorFactory
         };
     }
 
-    public virtual IPackageGenerator GetGenerator(PackageType type)
-    {
-        if (!generators.TryGetValue(type, out var generator))
-        {
-            throw new ArgumentException($"No generator registered for package type: {type}");
-        }
-
-        return generator;
-    }
-
     /// <param name="formatConfig">The configured format.</param>
     /// <param name="releaseTarget">The GitHub repository whose releases receive the packages, if known; AppImages point their update information to it.</param>
-    public virtual IPackageGenerator GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget)
+    /// <returns>The generator for the format, or why the format cannot be generated as configured.</returns>
+    public virtual Result<IPackageGenerator> GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget)
     {
         var type = formatConfig.GetPackageType();
 
@@ -74,23 +64,18 @@ public class PackageGeneratorFactory
             {
                 PackageType.Apk => new ApkGenerator(cmd, formatConfig.Signing),
                 PackageType.Aab => new AabGenerator(cmd, formatConfig.Signing),
-                _ => throw new ArgumentException($"Signing configuration is only supported for Android package types (Apk, Aab), not '{type}'.")
+                _ => Result.Failure<IPackageGenerator>($"Signing configuration is only supported for Android package types (Apk, Aab), not '{type}'.")
             };
         }
 
         if (type == PackageType.AppImage)
         {
-            var updatePolicy = formatConfig.GetAppImageUpdatePolicy(releaseTarget);
-            if (updatePolicy.IsFailure)
-            {
-                throw new ArgumentException(updatePolicy.Error);
-            }
-
-            return new AppImageGenerator(updatePolicy.Value, publisher: null, appImagePackager);
+            return formatConfig.GetAppImageUpdatePolicy(releaseTarget)
+                .Map(IPackageGenerator (policy) => new AppImageGenerator(policy, publisher: null, appImagePackager));
         }
 
-        return GetGenerator(type);
+        return generators.TryGetValue(type, out var generator)
+            ? Result.Success(generator)
+            : Result.Failure<IPackageGenerator>($"No generator registered for package type: {type}");
     }
-
-    public IEnumerable<PackageType> SupportedTypes => generators.Keys;
 }
