@@ -110,9 +110,9 @@ public sealed class DeploymentOrchestratorPackageFailureTests
     {
         private readonly Dictionary<PackageType, IPackageGenerator> byType = generators.ToDictionary(generator => generator.Type);
 
-        public override IPackageGenerator GetGenerator(PackageFormatConfig formatConfig)
+        public override Result<IPackageGenerator> GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget)
         {
-            return byType[formatConfig.GetPackageType()];
+            return Result.Success(byType[formatConfig.GetPackageType()]);
         }
     }
 

@@ -7,7 +7,7 @@ using DotnetDeployer.Orchestration;
 using Octokit;
 using Serilog;
 using Zafiro.DivineBytes;
-using DeployerPackageType = DotnetDeployer.Domain.PackageType;
+using DeployerReleaseAsset = DotnetDeployer.Domain.ReleaseAsset;
 
 namespace DotnetDeployer.Deployment;
 
@@ -17,10 +17,18 @@ namespace DotnetDeployer.Deployment;
 public class GitHubReleaseDeployer : IGitHubReleaseDeployer
 {
     private readonly IPhaseReporter phases;
+    private readonly Uri apiAddress;
 
-    public GitHubReleaseDeployer(IPhaseReporter? phaseReporter = null)
+    public GitHubReleaseDeployer(IPhaseReporter? phaseReporter = null) : this(phaseReporter, GitHubClient.GitHubApiUrl)
+    {
+    }
+
+    /// <param name="phaseReporter">Receives the phases of the deployment.</param>
+    /// <param name="apiAddress">The GitHub API to talk to; tests point it to a local server.</param>
+    internal GitHubReleaseDeployer(IPhaseReporter? phaseReporter, Uri apiAddress)
     {
         this.phases = phaseReporter ?? NullPhaseReporter.Instance;
+        this.apiAddress = apiAddress;
     }
 
     public async Task<Result> Deploy(
@@ -57,14 +65,18 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
 
                 await foreach (var package in packages)
                 {
-                    logger.Information("[DRY-RUN] Would upload: {FileName}", package.FileName);
+                    foreach (var asset in package.ReleaseAssets)
+                    {
+                        logger.Information("[DRY-RUN] Would upload: {FileName}", asset.FileName);
+                    }
+
                     package.Dispose();
                 }
 
                 return;
             }
 
-            var client = new GitHubClient(new ProductHeaderValue("DotnetDeployer"))
+            var client = new GitHubClient(new ProductHeaderValue("DotnetDeployer"), apiAddress)
             {
                 Credentials = new Credentials(token)
             };
@@ -99,40 +111,18 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
             {
                 await foreach (var package in packages)
                 {
-                    var uploadPhase = phases.BeginPhase("github.release.upload",
-                        ("asset", package.FileName));
                     try
                     {
-                        logger.Information("Uploading {FileName}...", package.FileName);
-
-                        using var ms = new MemoryStream();
-                        var read = await package.Content.WriteTo(ms);
-                        if (read.IsFailure)
-                            throw new InvalidOperationException($"Failed to read {package.FileName}: {read.Error}");
-
-                        ms.Position = 0;
-                        var sizeBytes = ms.Length;
-                        uploadPhase.AddEndAttribute("size_bytes", sizeBytes);
-
-                        var assetUpload = new ReleaseAssetUpload
+                        // A package goes up together with its sidecars, such as the .zsync of an AppImage
+                        foreach (var asset in package.ReleaseAssets)
                         {
-                            FileName = package.FileName,
-                            ContentType = GetContentType(package.Type),
-                            RawData = ms
-                        };
+                            await Upload(client, release, asset, logger);
+                        }
 
-                        var asset = await client.Repository.Release.UploadAsset(release, assetUpload);
                         uploadedCount++;
-                        logger.Information("Uploaded {FileName}: {Url}", package.FileName, asset.BrowserDownloadUrl);
-                    }
-                    catch
-                    {
-                        uploadPhase.MarkFailure();
-                        throw;
                     }
                     finally
                     {
-                        uploadPhase.Dispose();
                         package.Dispose();
                     }
                 }
@@ -151,6 +141,38 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
 
             logger.Information("GitHub release completed: {Url} ({Count} asset(s) uploaded)", release.HtmlUrl, uploadedCount);
         });
+    }
+
+    private async Task Upload(GitHubClient client, Release release, DeployerReleaseAsset asset, ILogger logger)
+    {
+        using var uploadPhase = phases.BeginPhase("github.release.upload", ("asset", asset.FileName));
+        try
+        {
+            logger.Information("Uploading {FileName}...", asset.FileName);
+
+            using var ms = new MemoryStream();
+            var read = await asset.Content.WriteTo(ms);
+            if (read.IsFailure)
+                throw new InvalidOperationException($"Failed to read {asset.FileName}: {read.Error}");
+
+            ms.Position = 0;
+            uploadPhase.AddEndAttribute("size_bytes", ms.Length);
+
+            var assetUpload = new ReleaseAssetUpload
+            {
+                FileName = asset.FileName,
+                ContentType = asset.ContentType,
+                RawData = ms
+            };
+
+            var uploaded = await client.Repository.Release.UploadAsset(release, assetUpload);
+            logger.Information("Uploaded {FileName}: {Url}", asset.FileName, uploaded.BrowserDownloadUrl);
+        }
+        catch
+        {
+            uploadPhase.MarkFailure();
+            throw;
+        }
     }
 
     private static async Task EnsureNoExistingRelease(GitHubClient client, GitHubConfig config, string tagName, ILogger logger)
@@ -181,18 +203,4 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
             logger.Error(ex, "Failed to delete empty release {Tag}. Please delete it manually.", release.TagName);
         }
     }
-
-    private static string GetContentType(DeployerPackageType type) => type switch
-    {
-        DeployerPackageType.AppImage => "application/octet-stream",
-        DeployerPackageType.Deb => "application/vnd.debian.binary-package",
-        DeployerPackageType.Rpm => "application/x-rpm",
-        DeployerPackageType.ExeSfx or DeployerPackageType.ExeSetup or DeployerPackageType.WindowsSingleFile => "application/vnd.microsoft.portable-executable",
-        DeployerPackageType.Msix => "application/msix",
-        DeployerPackageType.WindowsZip => "application/zip",
-        DeployerPackageType.Dmg => "application/x-apple-diskimage",
-        DeployerPackageType.Apk => "application/vnd.android.package-archive",
-        DeployerPackageType.Aab => "application/octet-stream",
-        _ => "application/octet-stream"
-    };
 }

@@ -203,6 +203,31 @@ The tool automatically outputs `##vso[build.updatebuildnumber]` to set the build
 | macOS | DMG |
 | Android | APK, AAB |
 
+### AppImage updates
+
+With `github.owner` and `github.repo` set, AppImages embed update information
+(`gh-releases-zsync|owner|repo|latest|My.App-*-x86_64.AppImage.zsync`, channel
+`latest-all` when `github.prerelease: true`) and each one is published with its
+`.zsync` file beside it, in the release, in `--dry-run` output and in
+`--package-only` output. Run `./My.App-1.2.3-x86_64.AppImage --appimage-updateinformation`
+to see what an AppImage carries.
+
+Set `updateInformation` on an `appimage` format to change it: `false` turns it
+off, or give a full update information string where `{arch}` stands for the
+architecture (required when the format builds several):
+
+```yaml
+- type: appimage
+  arch: [x64, arm64]
+  updateInformation: "gh-releases-zsync|me|other-repo|latest|MyApp-*-{arch}.AppImage.zsync"
+```
+
+The release is not created if two packages share a file name, if a pattern
+would also match another asset of the release (such as `Calculator-*` and
+`FIFOCalculator`), or if an AppImage that updates from this repository has a
+name with characters GitHub would rename (only letters, digits and
+`. _ - + @` are kept). See [AGENTS.md](AGENTS.md#appimage-updates) for details.
+
 ---
 
 ## Android Keystore Configuration

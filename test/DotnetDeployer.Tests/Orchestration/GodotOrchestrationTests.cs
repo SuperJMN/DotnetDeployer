@@ -4,6 +4,7 @@ using DotnetDeployer.Domain;
 using DotnetDeployer.Orchestration;
 using DotnetDeployer.Packaging;
 using DotnetDeployer.Packaging.Godot;
+using DotnetDeployer.Tests.Packaging.Linux;
 using DotnetPackaging.Publish;
 using DotnetProjectKit;
 using Serilog;
@@ -100,6 +101,59 @@ public sealed class GodotOrchestrationTests : IDisposable
         Assert.True(File.Exists(Path.Combine(outputDir, "appimage-x64.pkg")));
         Assert.True(File.Exists(Path.Combine(outputDir, "deb-x64.pkg")));
         Assert.True(File.Exists(Path.Combine(outputDir, "my.game-1.4.0-android.apk")));
+    }
+
+    [Fact]
+    public async Task Godot_AppImages_released_on_GitHub_embed_update_information_and_get_their_zsync()
+    {
+        var gameDir = Directory.CreateDirectory(Path.Combine(testRoot, "src", "MyGame")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(gameDir, "project.godot"), """
+            config_version=5
+
+            [application]
+            config/name="My Game"
+            config/features=PackedStringArray("4.5")
+            """);
+
+        var configPath = Path.Combine(testRoot, "deployer.yaml");
+        await File.WriteAllTextAsync(configPath, """
+            version: 1
+            godot:
+              version: "4.5.2"
+            github:
+              enabled: true
+              owner: SuperJMN
+              repo: MyGame
+              prerelease: true
+              packages:
+                - project: src/MyGame/project.godot
+                  formats:
+                    - type: appimage
+                      arch: [x64]
+            """);
+
+        var outputDir = Path.Combine(testRoot, "out");
+        var packager = new ZsyncWritingAppImagePackager();
+        var orchestrator = new DeploymentOrchestrator(
+            logger: Logger.None,
+            generatorFactory: new PackageGeneratorFactory(command: null, appImagePackager: packager),
+            godotToolchainInstaller: new StubGodotToolchainInstaller(),
+            godotExporter: new RecordingGodotExporter(testRoot));
+
+        var result = await orchestrator.Run(
+            configPath,
+            new DeployOptions
+            {
+                PackageOnly = true,
+                OutputDirOverride = outputDir,
+                VersionOverride = "1.4.0"
+            },
+            Logger.None);
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
+        Assert.Equal(["gh-releases-zsync|SuperJMN|MyGame|latest-all|My.Game-*-x86_64.AppImage.zsync"], packager.UpdateInformation);
+        Assert.True(File.Exists(Path.Combine(outputDir, "My.Game-1.4.0-x86_64.AppImage")));
+        Assert.True(File.Exists(Path.Combine(outputDir, "My.Game-1.4.0-x86_64.AppImage.zsync")));
     }
 
     [Fact]
@@ -252,7 +306,7 @@ public sealed class GodotOrchestrationTests : IDisposable
     {
         private readonly Dictionary<PackageType, IPackageGenerator> byType = generators.ToDictionary(g => g.Type);
 
-        public override IPackageGenerator GetGenerator(PackageFormatConfig formatConfig) => byType[formatConfig.GetPackageType()];
+        public override Result<IPackageGenerator> GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget) => Result.Success(byType[formatConfig.GetPackageType()]);
     }
 
     private sealed class RecordingPublishedGenerator(PackageType type) : IPublishedProjectPackageGenerator

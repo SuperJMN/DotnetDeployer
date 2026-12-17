@@ -106,6 +106,13 @@ public class DeploymentOrchestrator
                     config.GitHub?.Enabled ?? false);
                 logger.Debug("GitHub packages count: {Count}", config.GitHub?.Packages?.Count ?? 0);
 
+                if (config.GitHub is not null && (options.PackageOnly || config.GitHub.Enabled))
+                {
+                    var updateSettings = ValidateAppImageUpdateSettings(config.GitHub);
+                    if (updateSettings.IsFailure)
+                        return Result.Failure(updateSettings.Error);
+                }
+
                 GitHubConfig? packageOnlyConfig = null;
                 if (options.PackageOnly)
                 {
@@ -227,6 +234,24 @@ public class DeploymentOrchestrator
     }
 
     /// <summary>
+    /// Rejects AppImage update information settings that cannot work before anything is packaged. It reads the
+    /// configuration as written, because --package-only narrows formats to single architectures.
+    /// </summary>
+    private static Result ValidateAppImageUpdateSettings(GitHubConfig config)
+    {
+        var releaseTarget = config.GetReleaseTarget();
+        var errors = config.Packages
+            .SelectMany(project => project.Formats.Select(format => (project.Project, Policy: format.GetAppImageUpdatePolicy(releaseTarget))))
+            .Where(item => item.Policy.IsFailure)
+            .Select(item => $"{item.Project}: {item.Policy.Error}")
+            .ToList();
+
+        return errors.Count == 0
+            ? Result.Success()
+            : Result.Failure($"Invalid configuration: {string.Join("; ", errors)}");
+    }
+
+    /// <summary>
     /// Determines the effective version for the deployment.
     /// Uses an explicit override or GitVersion, and fails before packaging if neither works.
     /// </summary>
@@ -269,6 +294,12 @@ public class DeploymentOrchestrator
 
         try
         {
+            var assetCheck = ReleaseAssetCheck.Check(packages, config.GetReleaseTarget());
+            if (assetCheck.IsFailure)
+            {
+                return assetCheck;
+            }
+
             return await githubDeployer.Deploy(config, version, EnumeratePackages(packages), options.DryRun, logger);
         }
         finally
@@ -292,9 +323,21 @@ public class DeploymentOrchestrator
         }
 
         var packages = packagesResult.Value;
+        var assetCheck = ReleaseAssetCheck.Check(packages, config.GetReleaseTarget());
+        if (assetCheck.IsFailure)
+        {
+            DisposePackages(packages);
+            return assetCheck;
+        }
+
         foreach (var package in packages)
         {
             logger.Information("Generated package: {FileName}", package.FileName);
+            foreach (var sidecar in package.Sidecars)
+            {
+                logger.Information("Generated package sidecar: {FileName} (for {Package})", sidecar.FileName, package.FileName);
+            }
+
             package.Dispose();
         }
 
@@ -331,6 +374,7 @@ public class DeploymentOrchestrator
 
         var packages = new List<GeneratedPackage>();
         var errors = new List<string>();
+        var releaseTarget = config.GetReleaseTarget();
 
         foreach (var projectConfig in config.Packages)
         {
@@ -350,6 +394,7 @@ public class DeploymentOrchestrator
                     outputDir,
                     godotConfig,
                     defaultAndroidSigning,
+                    releaseTarget,
                     packages,
                     errors,
                     logger);
@@ -375,8 +420,16 @@ public class DeploymentOrchestrator
             foreach (var formatConfig in projectConfig.Formats)
             {
                 var packageType = formatConfig.GetPackageType();
-                var generator = generatorFactory.GetGenerator(formatConfig);
+                var generatorResult = generatorFactory.GetGenerator(formatConfig, releaseTarget);
+                if (generatorResult.IsFailure)
+                {
+                    var error = $"Cannot generate {packageType} packages for {projectPath}: {generatorResult.Error}";
+                    logger.Error("{Error}", error);
+                    errors.Add(error);
+                    continue;
+                }
 
+                var generator = generatorResult.Value;
                 foreach (var arch in formatConfig.GetArchitectures())
                 {
                     if (generator is IPublishedProjectPackageGenerator publishedProjectGenerator)
@@ -413,6 +466,7 @@ public class DeploymentOrchestrator
         string outputDir,
         GodotConfig? godotConfig,
         AndroidSigningConfig? defaultAndroidSigning,
+        Maybe<GitHubReleaseTarget> releaseTarget,
         List<GeneratedPackage> packages,
         List<string> errors,
         ILogger logger)
@@ -551,8 +605,16 @@ public class DeploymentOrchestrator
                 continue;
             }
 
-            var generator = generatorFactory.GetGenerator(formatConfig);
-            if (generator is not IPublishedProjectPackageGenerator publishedGenerator)
+            var generatorResult = generatorFactory.GetGenerator(formatConfig, releaseTarget);
+            if (generatorResult.IsFailure)
+            {
+                var error = $"Cannot generate {packageType} packages for {projectPath}: {generatorResult.Error}";
+                logger.Error("{Error}", error);
+                errors.Add(error);
+                continue;
+            }
+
+            if (generatorResult.Value is not IPublishedProjectPackageGenerator publishedGenerator)
             {
                 var error = $"Package type '{packageType}' does not support packaging exported Godot directories.";
                 logger.Error("{Error}", error);

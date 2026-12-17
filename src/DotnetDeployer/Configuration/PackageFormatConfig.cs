@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using YamlDotNet.Serialization;
 using DotnetDeployer.Domain;
 
@@ -17,6 +18,14 @@ public class PackageFormatConfig
     [YamlMember(Alias = "signing")]
     public AndroidSigningConfig? Signing { get; set; }
 
+    /// <summary>
+    /// AppImage update information: unset for the automatic one when the GitHub owner and repo are known,
+    /// <c>false</c> to embed none, or a full update information string, where <c>{arch}</c> stands for the
+    /// architecture (required with several architectures).
+    /// </summary>
+    [YamlMember(Alias = "updateInformation")]
+    public string? UpdateInformation { get; set; }
+
     public PackageType GetPackageType()
     {
         return Type.ToLowerInvariant() switch
@@ -34,6 +43,49 @@ public class PackageFormatConfig
             "aab" => PackageType.Aab,
             _ => throw new ArgumentException($"Unknown package type: {Type}")
         };
+    }
+
+    /// <summary>
+    /// Reads <see cref="UpdateInformation"/> into the policy that decides what each AppImage of this format embeds.
+    /// </summary>
+    public Result<AppImageUpdatePolicy> GetAppImageUpdatePolicy(Maybe<GitHubReleaseTarget> releaseTarget)
+    {
+        if (UpdateInformation is null)
+        {
+            return AppImageUpdatePolicy.Automatic(releaseTarget);
+        }
+
+        var setting = UpdateInformation.Trim();
+        return Result.Try(GetPackageType, exception => exception.Message)
+            .Ensure(type => type == PackageType.AppImage,
+                $"'updateInformation' is only supported by the appimage format, not by '{Type}'.")
+            .Bind(_ => ReadUpdateInformation(setting));
+    }
+
+    private Result<AppImageUpdatePolicy> ReadUpdateInformation(string setting)
+    {
+        if (string.Equals(setting, "false", StringComparison.OrdinalIgnoreCase))
+        {
+            return AppImageUpdatePolicy.Disabled;
+        }
+
+        var architectures = Result.Try(() => GetArchitectures().Distinct().ToList(), exception => exception.Message);
+        if (architectures.IsFailure)
+        {
+            return Result.Failure<AppImageUpdatePolicy>(architectures.Error);
+        }
+
+        if (architectures.Value.Count > 1 && !setting.Contains(AppImageUpdatePolicy.ArchPlaceholder, StringComparison.Ordinal))
+        {
+            return Result.Failure<AppImageUpdatePolicy>(
+                $"'updateInformation' of the appimage format must contain '{AppImageUpdatePolicy.ArchPlaceholder}' because the format builds several architectures ({string.Join(", ", Arch ?? [])}); otherwise every AppImage would point to the same file.");
+        }
+
+        return architectures.Value
+            .Select(arch => AppImageUpdatePolicy.Fill(setting, arch))
+            .Combine("; ")
+            .Map(_ => AppImageUpdatePolicy.Custom(setting))
+            .MapError(error => $"'updateInformation' of the appimage format must be false or a full update information string such as 'gh-releases-zsync|owner|repo|latest|Name-*-{AppImageUpdatePolicy.ArchPlaceholder}.AppImage.zsync': {error}");
     }
 
     public IEnumerable<Architecture> GetArchitectures()
