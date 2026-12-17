@@ -28,7 +28,8 @@ public sealed record PackageTarget(PackageType Type, Architecture Architecture)
     {
         Type = TypeName,
         Arch = [ArchitectureName],
-        Signing = existing?.Signing
+        Signing = existing?.Signing,
+        UpdateInformation = existing?.UpdateInformation
     };
 
     public static Result<PackageTarget> Parse(string raw)

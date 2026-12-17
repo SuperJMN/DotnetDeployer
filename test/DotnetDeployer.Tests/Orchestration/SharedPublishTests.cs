@@ -131,7 +131,7 @@ public sealed class SharedPublishTests : IDisposable
     {
         private readonly Dictionary<PackageType, IPackageGenerator> byType = generators.ToDictionary(generator => generator.Type);
 
-        public override IPackageGenerator GetGenerator(PackageFormatConfig formatConfig)
+        public override IPackageGenerator GetGenerator(PackageFormatConfig formatConfig, Maybe<GitHubReleaseTarget> releaseTarget)
         {
             return byType[formatConfig.GetPackageType()];
         }

@@ -95,8 +95,10 @@ githubPages:
 | `github` | `repo` | Repository name |
 | `github` | `token` | GitHub token — flexible value source |
 | `github` | `outputDir` | Local directory for generated packages |
+| `github` | `prerelease` | Mark the release as a prerelease; AppImages then follow the `latest-all` update channel instead of `latest` |
 | `github.packages[].formats[].type` | Package type: `appimage`, `deb`, `rpm`, `windows-single-file`, `windows-zip`, `exe-sfx`, `exe-setup`, `msix`, `dmg`, `apk`, `aab` |
 | `github.packages[].formats[].arch` | Architectures: `x64`, `arm64`, `x86` |
+| `github.packages[].formats[].updateInformation` | `appimage` only. Unset: automatic update information when `owner` and `repo` are set. `false`: none. Otherwise a full update information string, where `{arch}` stands for `x86_64`, `aarch64` or `i686` (required when the format has several architectures). See [AppImage updates](#appimage-updates) |
 | `githubPages` | `enabled` | Enable/disable GitHub Pages deployment |
 | `githubPages` | `project` | Path to the WebAssembly project to deploy |
 | `githubPages` | `token` | GitHub token — flexible value source |
@@ -127,6 +129,53 @@ plugins or inspect their files at runtime.
 extracted before use. `exe-setup` creates a graphical installer. The legacy
 `exe-sfx` generator currently uses that same graphical installer and should not
 be chosen for a command-line tool.
+
+### AppImage updates
+
+When `github.owner` and `github.repo` are set, every AppImage embeds update
+information so that AppImageUpdate and compatible launchers can update it from
+the GitHub releases of that repository:
+
+```
+gh-releases-zsync|<owner>|<repo>|latest|<Name>-*-<arch>.AppImage.zsync
+```
+
+`<Name>-*-<arch>` is the AppImage file name with the version replaced by `*`
+(for `My App 1.2.3` on x64: `My.App-*-x86_64.AppImage.zsync`). The channel is
+`latest-all` instead of `latest` when `github.prerelease` is `true`, so
+prerelease AppImages also update to later prereleases. Check what an AppImage
+carries with `./My.App-1.2.3-x86_64.AppImage --appimage-updateinformation`.
+
+Each AppImage with update information gets its `.zsync` file next to it:
+`My.App-1.2.3-x86_64.AppImage.zsync` is uploaded right after the AppImage,
+listed by `--dry-run`, and written beside it by `--package-only`.
+
+Per format, `updateInformation` changes this:
+
+```yaml
+formats:
+  - type: appimage
+    arch: [x64]
+    updateInformation: false          # embed nothing, upload no .zsync
+  - type: appimage
+    arch: [x64, arm64]
+    # custom string; {arch} is required with several architectures
+    updateInformation: "gh-releases-zsync|me|other-repo|latest|MyApp-*-{arch}.AppImage.zsync"
+```
+
+Before creating the release, DotnetDeployer stops with an error when:
+
+- an AppImage pattern pointing to this repository matches the asset of another
+  AppImage (for example `Calculator-*-x86_64.AppImage.zsync` also matches
+  `FIFOCalculator-1.0-x86_64.AppImage.zsync`), or does not match its own `.zsync`;
+- the file name of an AppImage with update information contains characters
+  other than letters `A-Z`/`a-z`, digits and `. _ - + @`, or starts with a dot.
+  GitHub renames such assets (spaces and parentheses become dots), so the
+  pattern would no longer find them, and `| * ? [ ] \` would be read as part
+  of the pattern.
+
+Fix it by renaming the product (its display name), by setting a more specific
+`updateInformation`, or by turning updates off with `updateInformation: false`.
 
 `apk` and `aab` packages contain every Android ABI in a single file; the `arch`
 list does not split them. When the Android project does not set
@@ -598,4 +647,5 @@ base64 -w 0 < your-release.keystore
 | GitHub release fails | Ensure `GITHUB_TOKEN` has `repo` scope |
 | Android keystore invalid base64 | Re-encode with `base64 -w 0 < your.keystore` |
 | Android signing env var missing | Check all `ANDROID_*` vars are mapped in pipeline `env:` block |
+| AppImage update information error | Rename the product, set a more specific `updateInformation` on the `appimage` format, or set it to `false` (see [AppImage updates](#appimage-updates)) |
 | Secret key not found | Ensure `deployer.secrets.yaml` contains the key, or store it with `dotnetdeployer secrets set <key>` |

@@ -1,4 +1,6 @@
+using CSharpFunctionalExtensions;
 using DotnetDeployer.Configuration.Signing;
+using DotnetDeployer.Domain;
 using YamlDotNet.Serialization;
 
 namespace DotnetDeployer.Configuration;
@@ -34,4 +36,14 @@ public class GitHubConfig
 
     [YamlMember(Alias = "packages")]
     public List<ProjectPackagesConfig> Packages { get; set; } = new();
+
+    /// <summary>
+    /// The repository whose releases receive the packages, when both owner and repo are set.
+    /// </summary>
+    public Maybe<GitHubReleaseTarget> GetReleaseTarget()
+    {
+        return string.IsNullOrWhiteSpace(Owner) || string.IsNullOrWhiteSpace(Repo)
+            ? Maybe<GitHubReleaseTarget>.None
+            : new GitHubReleaseTarget(Owner, Repo, Prerelease);
+    }
 }

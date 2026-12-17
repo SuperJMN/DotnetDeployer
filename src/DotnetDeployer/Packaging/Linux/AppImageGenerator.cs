@@ -17,17 +17,30 @@ namespace DotnetDeployer.Packaging.Linux;
 /// </summary>
 public class AppImageGenerator : IPublishedProjectPackageGenerator
 {
+    private readonly AppImageUpdatePolicy updatePolicy;
     private readonly IPublisher? publisher;
     private readonly IAppImagePublishedProjectPackager packager;
 
-    public AppImageGenerator() : this(null, null)
+    public AppImageGenerator() : this(AppImageUpdatePolicy.Disabled)
+    {
+    }
+
+    /// <param name="updatePolicy">Decides the update information each AppImage embeds; AppImages that carry it get their .zsync as a sidecar.</param>
+    public AppImageGenerator(AppImageUpdatePolicy updatePolicy) : this(updatePolicy, null, null)
+    {
+    }
+
+    internal AppImageGenerator(IPublisher? publisher, IAppImagePublishedProjectPackager? packager)
+        : this(AppImageUpdatePolicy.Disabled, publisher, packager)
     {
     }
 
     internal AppImageGenerator(
-        IPublisher? publisher = null,
-        IAppImagePublishedProjectPackager? packager = null)
+        AppImageUpdatePolicy updatePolicy,
+        IPublisher? publisher,
+        IAppImagePublishedProjectPackager? packager)
     {
+        this.updatePolicy = updatePolicy;
         this.publisher = publisher;
         this.packager = packager ?? new AppImagePublishedProjectPackager();
     }
@@ -43,8 +56,6 @@ public class AppImageGenerator : IPublishedProjectPackageGenerator
     {
         logger.Debug("Generating AppImage for {Project} ({Arch})", projectPath, arch);
 
-        var fileName = PackageNaming.GetFileName(applicationInfo.DisplayName.Value, applicationInfo.Version.Value, PackageType.AppImage, arch);
-        var outputFile = IOPath.Combine(outputPath, fileName);
         var contextResult = ProjectPackagingContext.FromProject(projectPath, logger);
         if (contextResult.IsFailure)
         {
@@ -58,31 +69,7 @@ public class AppImageGenerator : IPublishedProjectPackageGenerator
         }
 
         using var publishedProject = publishResult.Value;
-        var containerResult = await AppImageIconContainer.AddResolvedIcon(publishedProject, projectPath, applicationInfo, logger);
-        if (containerResult.IsFailure)
-        {
-            return Result.Failure<GeneratedPackage>(containerResult.Error);
-        }
-
-        var result = await packager.PackPublishedProject(
-            containerResult.Value,
-            contextResult.Value,
-            outputFile,
-            CreatePackagerMetadata(applicationInfo),
-            logger);
-
-        if (result.IsFailure)
-        {
-            return Result.Failure<GeneratedPackage>(result.Error);
-        }
-
-        return Result.Success(new GeneratedPackage
-        {
-            FileName = fileName,
-            Type = PackageType.AppImage,
-            Architecture = arch,
-            Content = PackageContent.FromFile(outputFile)
-        });
+        return await Pack(publishedProject, contextResult.Value, projectPath, arch, applicationInfo, outputPath, logger);
     }
 
     public PackagePublishPlan CreatePublishPlan(string projectPath, Architecture arch, ApplicationInfo applicationInfo) =>
@@ -97,24 +84,50 @@ public class AppImageGenerator : IPublishedProjectPackageGenerator
         string outputPath,
         ILogger logger)
     {
+        return await Pack(publishedProject, context, projectPath, arch, applicationInfo, outputPath, logger);
+    }
+
+    private async Task<Result<GeneratedPackage>> Pack(
+        IContainer publishedProject,
+        ProjectPackagingContext context,
+        string projectPath,
+        Architecture arch,
+        ApplicationInfo applicationInfo,
+        string outputPath,
+        ILogger logger)
+    {
         var fileName = PackageNaming.GetFileName(applicationInfo.DisplayName.Value, applicationInfo.Version.Value, PackageType.AppImage, arch);
         var outputFile = IOPath.Combine(outputPath, fileName);
+        var updateInformation = updatePolicy.For(applicationInfo.DisplayName.Value, arch);
+        if (updateInformation.IsFailure)
+        {
+            return Result.Failure<GeneratedPackage>($"Invalid AppImage update information for {fileName}: {updateInformation.Error}");
+        }
+
         var containerResult = await AppImageIconContainer.AddResolvedIcon(publishedProject, projectPath, applicationInfo, logger);
         if (containerResult.IsFailure)
         {
             return Result.Failure<GeneratedPackage>(containerResult.Error);
         }
 
-        var result = await packager.PackPublishedProject(
-            containerResult.Value,
-            context,
-            outputFile,
-            CreatePackagerMetadata(applicationInfo),
-            logger);
+        var metadata = CreatePackagerMetadata(applicationInfo);
+        metadata.AppImageOptions.UpdateInformation = updateInformation.Value;
+        if (updateInformation.Value.HasValue)
+        {
+            logger.Information("{FileName} embeds update information {UpdateInformation}", fileName, updateInformation.Value.Value.ToString());
+        }
 
+        var result = await packager.PackPublishedProject(containerResult.Value, context, outputFile, metadata, logger);
         if (result.IsFailure)
         {
             return Result.Failure<GeneratedPackage>(result.Error);
+        }
+
+        // DotnetPackaging writes the .zsync beside the AppImage whenever the AppImage carries update information
+        var zsyncFile = outputFile + ".zsync";
+        if (updateInformation.Value.HasValue && !File.Exists(zsyncFile))
+        {
+            return Result.Failure<GeneratedPackage>($"The AppImage {fileName} carries update information, but its .zsync was not written to {zsyncFile}.");
         }
 
         return Result.Success(new GeneratedPackage
@@ -122,7 +135,11 @@ public class AppImageGenerator : IPublishedProjectPackageGenerator
             FileName = fileName,
             Type = PackageType.AppImage,
             Architecture = arch,
-            Content = PackageContent.FromFile(outputFile)
+            Content = PackageContent.FromFile(outputFile),
+            UpdateInformation = updateInformation.Value.Map(information => information.ToString()),
+            Sidecars = updateInformation.Value.HasValue
+                ? [new PackageSidecar(IOPath.GetFileName(zsyncFile), PackageContent.FromFile(zsyncFile))]
+                : []
         });
     }
 
