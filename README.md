@@ -203,6 +203,13 @@ The tool automatically outputs `##vso[build.updatebuildnumber]` to set the build
 | macOS | DMG |
 | Android | APK, AAB |
 
+### GitHub release visibility
+
+DotnetDeployer uploads every package and accompanying file to a draft before
+publishing the release. If an upload fails, it attempts to delete the draft.
+Set `github.draft: true` to keep a successful upload as a draft for manual
+publication. Set `github.prerelease: true` to mark the release as a prerelease.
+
 ### AppImage updates
 
 With `github.owner` and `github.repo` set, AppImages embed update information

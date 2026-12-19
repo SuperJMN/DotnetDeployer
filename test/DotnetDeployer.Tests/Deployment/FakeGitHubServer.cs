@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 
 namespace DotnetDeployer.Tests.Deployment;
 
@@ -25,6 +26,12 @@ internal sealed class FakeGitHubServer : IDisposable
     public Uri Address { get; }
 
     public List<UploadedAsset> Uploads { get; } = [];
+
+    public List<(bool Draft, bool Prerelease, int Uploaded)> ReleaseStates { get; } = [];
+
+    public string? RejectedAsset { get; init; }
+
+    public bool Deleted { get; private set; }
 
     public List<string> UnexpectedRequests { get; } = [];
 
@@ -57,16 +64,29 @@ internal sealed class FakeGitHubServer : IDisposable
         }
         else if (request.HttpMethod == "POST" && path.EndsWith("/releases", StringComparison.Ordinal))
         {
-            await Reply(context, HttpStatusCode.Created, $$"""
-                {"id":1,"tag_name":"v1.0","name":"Release 1.0","html_url":"{{Address}}release/1",
-                 "upload_url":"{{Address}}uploads/releases/1/assets{?name,label}","assets":[]}
-                """);
+            await SaveRelease(context, HttpStatusCode.Created);
+        }
+        else if (request.HttpMethod == "PATCH" && path.EndsWith("/releases/1", StringComparison.Ordinal))
+        {
+            await SaveRelease(context, HttpStatusCode.OK);
+        }
+        else if (request.HttpMethod == "DELETE" && path.EndsWith("/releases/1", StringComparison.Ordinal))
+        {
+            Deleted = true;
+            context.Response.StatusCode = (int)HttpStatusCode.NoContent;
+            context.Response.Close();
         }
         else if (request.HttpMethod == "POST" && path.StartsWith("/uploads/", StringComparison.Ordinal))
         {
             using var body = new MemoryStream();
             await request.InputStream.CopyToAsync(body);
             var name = request.QueryString["name"] ?? "";
+            if (name == RejectedAsset)
+            {
+                await Reply(context, HttpStatusCode.BadRequest, """{"message":"upload rejected"}""");
+                return;
+            }
+
             lock (Uploads)
             {
                 Uploads.Add(new UploadedAsset(name, request.ContentType ?? "", body.ToArray()));
@@ -85,6 +105,26 @@ internal sealed class FakeGitHubServer : IDisposable
 
             await Reply(context, HttpStatusCode.InternalServerError, """{"message":"unexpected"}""");
         }
+    }
+
+    private async Task SaveRelease(HttpListenerContext context, HttpStatusCode status)
+    {
+        using var request = await JsonDocument.ParseAsync(context.Request.InputStream);
+        var previous = ReleaseStates.LastOrDefault();
+        var draft = request.RootElement.TryGetProperty("draft", out var d) ? d.GetBoolean() : previous.Draft;
+        var prerelease = request.RootElement.TryGetProperty("prerelease", out var p) ? p.GetBoolean() : previous.Prerelease;
+        ReleaseStates.Add((draft, prerelease, Uploads.Count));
+        await Reply(context, status, JsonSerializer.Serialize(new
+        {
+            id = 1,
+            tag_name = "v1.0",
+            name = "Release 1.0",
+            html_url = $"{Address}release/1",
+            upload_url = Address + "uploads/releases/1/assets{?name,label}",
+            draft,
+            prerelease,
+            assets = Array.Empty<object>()
+        }));
     }
 
     private static async Task Reply(HttpListenerContext context, HttpStatusCode status, string json)
