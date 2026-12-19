@@ -61,7 +61,7 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
             {
                 var dryTagName = $"v{version}";
                 logger.Information("[DRY-RUN] Would delete existing release for {Tag} if it exists", dryTagName);
-                logger.Information("[DRY-RUN] Would create release v{Version}", version);
+                logger.Information("[DRY-RUN] Would create draft release v{Version}", version);
 
                 await foreach (var package in packages)
                 {
@@ -73,6 +73,9 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
                     package.Dispose();
                 }
 
+                if (!config.Draft)
+                    logger.Information("[DRY-RUN] Would publish release v{Version}", version);
+
                 return;
             }
 
@@ -81,12 +84,12 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
                 Credentials = new Credentials(token)
             };
 
-            // Create the release
+            // Keep the release out of update checks until every asset is available.
             var tagName = $"v{version}";
             var releaseRequest = new NewRelease(tagName)
             {
                 Name = $"Release {version}",
-                Draft = config.Draft,
+                Draft = true,
                 Prerelease = config.Prerelease,
                 GenerateReleaseNotes = true
             };
@@ -102,7 +105,7 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
             {
                 release = await client.Repository.Release.Create(config.Owner, config.Repo, releaseRequest);
             }
-            logger.Information("Created release: {Url}", release.HtmlUrl);
+            logger.Information("Created draft release: {Url}", release.HtmlUrl);
 
             // Upload packages as they are generated, tracking count for validation
             var uploadedCount = 0;
@@ -117,9 +120,8 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
                         foreach (var asset in package.ReleaseAssets)
                         {
                             await Upload(client, release, asset, logger);
+                            uploadedCount++;
                         }
-
-                        uploadedCount++;
                     }
                     finally
                     {
@@ -136,7 +138,14 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
             if (uploadedCount == 0)
             {
                 await DeleteReleaseSafely(client, config, release, logger);
-                throw new InvalidOperationException("All package generations failed. No assets were uploaded. The empty release has been deleted.");
+                throw new InvalidOperationException("All package generations failed. No assets were uploaded.");
+            }
+
+            if (!config.Draft)
+            {
+                using var publishPhase = phases.BeginPhase("github.release.publish", ("tag", tagName));
+                release = await client.Repository.Release.Edit(config.Owner, config.Repo, release.Id,
+                    new ReleaseUpdate { Draft = false, Prerelease = config.Prerelease });
             }
 
             logger.Information("GitHub release completed: {Url} ({Count} asset(s) uploaded)", release.HtmlUrl, uploadedCount);
@@ -194,13 +203,13 @@ public class GitHubReleaseDeployer : IGitHubReleaseDeployer
     {
         try
         {
-            logger.Warning("Deleting empty release {Tag}...", release.TagName);
+            logger.Warning("Deleting incomplete draft release {Tag}...", release.TagName);
             await client.Repository.Release.Delete(config.Owner, config.Repo, release.Id);
             logger.Information("Deleted release {Tag}", release.TagName);
         }
         catch (Exception ex)
         {
-            logger.Error(ex, "Failed to delete empty release {Tag}. Please delete it manually.", release.TagName);
+            logger.Error(ex, "Failed to delete incomplete draft release {Tag}. Please delete it manually.", release.TagName);
         }
     }
 }
