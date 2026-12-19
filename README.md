@@ -203,6 +203,26 @@ The tool automatically outputs `##vso[build.updatebuildnumber]` to set the build
 | macOS | DMG |
 | Android | APK, AAB |
 
+### Linux package metadata
+
+For AppImage and RPM, add screenshot URLs to the application project. Publish
+the images at stable HTTPS URLs before building the package. The first image
+is the default in AppStream. Leave the property out to omit screenshots.
+
+```xml
+<PropertyGroup>
+  <AppStreamScreenshots>https://example.org/main.png;https://example.org/settings.png</AppStreamScreenshots>
+</PropertyGroup>
+```
+
+DotnetDeployer reads the property from MSBuild, including when Fleet runs the
+deployment. No change to `deployer.yaml` is needed.
+
+By default, DotnetDeployer reads `MajorMinorPatch` from GitVersion. With
+`--release-version 1.2.3-beta.1+build.5`, DEB and RPM use `1.2.3~beta.1` in
+the package metadata. The tilde puts the prerelease before `1.2.3` and the
+build suffix is omitted. Release tags and asset names keep the original version.
+
 ### GitHub release visibility
 
 DotnetDeployer uploads every package and accompanying file to a draft before
