@@ -99,6 +99,7 @@ githubPages:
 | `github.packages[].formats[].type` | Package type: `appimage`, `deb`, `rpm`, `windows-single-file`, `windows-zip`, `exe-sfx`, `exe-setup`, `msix`, `dmg`, `apk`, `aab` |
 | `github.packages[].formats[].arch` | Architectures: `x64`, `arm64`, `x86` |
 | `github.packages[].formats[].updateInformation` | `appimage` only. Unset: automatic update information when `owner` and `repo` are set. `false`: none. Otherwise a full update information string, where `{arch}` stands for `x86_64`, `aarch64` or `i686` (required when the format has several architectures). See [AppImage updates](#appimage-updates) |
+| `github.packages[].formats[].msix` | `msix` only. Identity and signing of the package. See [MSIX packages](#msix-packages) |
 | `githubPages` | `enabled` | Enable/disable GitHub Pages deployment |
 | `githubPages` | `project` | Path to the WebAssembly project to deploy |
 | `githubPages` | `token` | GitHub token — flexible value source |
@@ -129,6 +130,33 @@ plugins or inspect their files at runtime.
 extracted before use. `exe-setup` creates a graphical installer. The legacy
 `exe-sfx` generator currently uses that same graphical installer and should not
 be chosen for a command-line tool.
+
+### MSIX packages
+
+An `msix` format accepts these settings under `msix`. All are optional unless
+`store` is `true`:
+
+| Setting | Description |
+|---------|-------------|
+| `store` | `true` for a package to upload to the Microsoft Store. It is left unsigned, because the Store signs it, and its file name ends in `-store.msix` |
+| `identityName` | Package identity name, from 3 to 50 letters, digits, dots and dashes. Default: the application id or the assembly name. Required for the Store |
+| `publisher` | Publisher as a distinguished name. Default: the subject of the certificate, which it must match when there is one. Required for the Store |
+| `publisherDisplayName` | Publisher that users see. Default: `Company`, `Authors` or the display name. Required for the Store |
+| `signing.certificate` | PFX file with the private key, as a keystore source (`from: file`, `env` or `secret`). Not allowed with `store` |
+| `signing.password` | Password of the PFX, as a flexible value source |
+| `signing.timestampUrl` | RFC 3161 server, or `none`. The default server is DigiCert's, and if it fails the package goes without timestamp; failing to reach a server set here is an error |
+
+- A project can have one `msix` format for direct download and another for the
+  Store. `--package-target msix:x64` builds both.
+- Without `signing` or `store`, the package is unsigned. Windows 11 installs it
+  only from an elevated PowerShell with `Add-AppxPackage -AllowUnsigned`, which
+  requires the special publisher that DotnetDeployer sets by default.
+- MSIX versions are four numbers: `1.2.3-beta.1` becomes `1.2.3.0`, so Windows
+  does not tell a prerelease from its final release. The Store requires the first
+  number to be at least 1 and the last one to be 0.
+- The images come from the icon of the project (`.png` preferred, then `.ico`).
+  Without one, they are plain placeholders, which the Store does not accept.
+- DotnetDeployer does not submit packages to the Store.
 
 ### AppImage updates
 

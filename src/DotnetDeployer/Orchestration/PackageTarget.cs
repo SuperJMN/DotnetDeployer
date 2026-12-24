@@ -29,6 +29,7 @@ public sealed record PackageTarget(PackageType Type, Architecture Architecture)
         Type = TypeName,
         Arch = [ArchitectureName],
         Signing = existing?.Signing,
+        Msix = existing?.Msix,
         UpdateInformation = existing?.UpdateInformation
     };
 

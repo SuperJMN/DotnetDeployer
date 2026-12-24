@@ -18,6 +18,9 @@ public class PackageFormatConfig
     [YamlMember(Alias = "signing")]
     public AndroidSigningConfig? Signing { get; set; }
 
+    [YamlMember(Alias = "msix")]
+    public MsixConfig? Msix { get; set; }
+
     /// <summary>
     /// AppImage update information: unset for the automatic one when the GitHub owner and repo are known,
     /// <c>false</c> to embed none, or a full update information string, where <c>{arch}</c> stands for the

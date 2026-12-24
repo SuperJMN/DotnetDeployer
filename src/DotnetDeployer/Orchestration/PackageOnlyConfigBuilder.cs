@@ -21,12 +21,10 @@ public static class PackageOnlyConfigBuilder
         var selectedProject = selected.Value;
         var formats = targets.Count == 0
             ? selectedProject.Formats.ToList()
-            : targets.Select(target =>
-            {
-                var existing = selectedProject.Formats.FirstOrDefault(format =>
-                    format.GetPackageType() == target.Type);
-                return target.ToPackageFormatConfig(existing);
-            }).ToList();
+            : targets.SelectMany(target => selectedProject.Formats
+                .Where(format => format.GetPackageType() == target.Type)
+                .DefaultIfEmpty()
+                .Select(target.ToPackageFormatConfig)).ToList();
 
         if (formats.Count == 0)
             return Result.Failure<GitHubConfig>($"Project '{selectedProject.Project}' has no package formats configured.");

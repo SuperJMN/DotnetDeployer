@@ -59,4 +59,34 @@ public class PackageOnlyConfigBuilderTests
 
         Assert.True(result.IsFailure);
     }
+
+    [Fact]
+    public void Build_ShouldKeepEveryFormatOfTheTargetTypeWithItsConfiguration()
+    {
+        var config = new GitHubConfig
+        {
+            Packages =
+            [
+                new ProjectPackagesConfig
+                {
+                    Project = "src/App/App.csproj",
+                    Formats =
+                    [
+                        new PackageFormatConfig { Type = "msix", Arch = ["x64"], Msix = new MsixConfig { IdentityName = "Direct" } },
+                        new PackageFormatConfig { Type = "deb", Arch = ["x64"] },
+                        new PackageFormatConfig { Type = "msix", Arch = ["x64"], Msix = new MsixConfig { Store = true } }
+                    ]
+                }
+            ]
+        };
+
+        var result = PackageOnlyConfigBuilder.Build(config, null, [PackageTarget.Parse("msix:arm64").Value], null);
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
+        var formats = Assert.Single(result.Value.Packages).Formats;
+        Assert.Equal(2, formats.Count);
+        Assert.All(formats, format => Assert.Equal(["arm64"], format.Arch));
+        Assert.Equal("Direct", formats[0].Msix!.IdentityName);
+        Assert.True(formats[1].Msix!.Store);
+    }
 }
