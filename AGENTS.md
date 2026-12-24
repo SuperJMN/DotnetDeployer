@@ -155,7 +155,7 @@ An `msix` format accepts these settings under `msix`. All are optional unless
   does not tell a prerelease from its final release. The Store requires the first
   number to be at least 1 and the last one to be 0.
 - The images come from the icon of the project (`.png` preferred, then `.ico`).
-  Without one, they are plain placeholders, which the Store does not accept.
+  Without one, they are plain placeholders, not meant for a published application.
 - DotnetDeployer does not submit packages to the Store.
 
 ### AppImage updates
