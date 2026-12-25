@@ -255,6 +255,7 @@ formats:
       identityName: 12345Contoso.PhotoEditor
       publisher: CN=0A1B2C3D-0000-0000-0000-000000000000
       publisherDisplayName: Contoso
+      languages: [es-ES]       # Default: en-US
 ```
 
 For the Store, reserve the name of the application in Partner Center and copy
