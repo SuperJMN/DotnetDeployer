@@ -111,7 +111,7 @@ public class MsixGenerator : IPublishedProjectPackageGenerator
         var result = await new MsixPackager().PackPublishedProject(
             publishedProject,
             outputFile,
-            manifest => Configure(manifest, identity, executable, arch, applicationInfo),
+            manifest => Configure(manifest, identity, config.Languages, executable, arch, applicationInfo),
             signing,
             iconResult.Value,
             logger);
@@ -138,6 +138,7 @@ public class MsixGenerator : IPublishedProjectPackageGenerator
     private static void Configure(
         AppManifestMetadata manifest,
         MsixIdentity identity,
+        IReadOnlyCollection<string>? languages,
         string executable,
         Architecture arch,
         ApplicationInfo applicationInfo)
@@ -155,6 +156,10 @@ public class MsixGenerator : IPublishedProjectPackageGenerator
         manifest.AppDisplayName = displayName;
         manifest.AppDescription = Truncate(string.IsNullOrWhiteSpace(description) ? displayName : description, MaxDescriptionLength);
         manifest.ShortName = Truncate(displayName, MaxShortNameLength);
+        if (languages is { Count: > 0 })
+        {
+            manifest.Languages = languages.ToList();
+        }
     }
 
     private void LogUse(string fileName, MsixIdentity identity, ApplicationInfo applicationInfo, ILogger logger)

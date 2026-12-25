@@ -31,6 +31,12 @@ public class MsixConfig
     [YamlMember(Alias = "publisherDisplayName")]
     public string? PublisherDisplayName { get; set; }
 
+    /// <summary>
+    /// The languages of the application as BCP 47 tags, such as es-ES, with the default one first. By default, en-US.
+    /// </summary>
+    [YamlMember(Alias = "languages")]
+    public List<string>? Languages { get; set; }
+
     [YamlMember(Alias = "signing")]
     public MsixSigningConfig? Signing { get; set; }
 }

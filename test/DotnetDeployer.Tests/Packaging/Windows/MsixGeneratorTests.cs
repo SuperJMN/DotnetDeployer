@@ -43,6 +43,29 @@ public sealed class MsixGeneratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Manifest_declares_the_configured_languages_in_order()
+    {
+        var result = await Generate(new MsixConfig { Languages = ["es-ES", "en-US"] });
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
+        Assert.Equal(["es-ES", "en-US"], Languages(result.Value));
+    }
+
+    [Fact]
+    public async Task Without_languages_the_manifest_declares_english()
+    {
+        var result = await Generate(new MsixConfig());
+
+        Assert.True(result.IsSuccess, result.IsFailure ? result.Error : "");
+        Assert.Equal(["en-US"], Languages(result.Value));
+    }
+
+    private IEnumerable<string> Languages(GeneratedPackage package) =>
+        ReadManifest(package).Descendants()
+            .Where(element => element.Name.LocalName == "Resource")
+            .Select(element => element.Attribute("Language")!.Value);
+
+    [Fact]
     public async Task Without_certificate_the_package_is_unsigned_and_its_publisher_says_so()
     {
         var result = await Generate(new MsixConfig());
