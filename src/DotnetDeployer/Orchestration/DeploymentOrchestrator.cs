@@ -30,6 +30,7 @@ public class DeploymentOrchestrator
     private readonly INuGetDeployer nugetDeployer;
     private readonly IGitHubReleaseDeployer githubDeployer;
     private readonly IGitHubPagesDeployer githubPagesDeployer;
+    private readonly IMicrosoftStoreDeployer microsoftStoreDeployer;
     private readonly GitVersionService gitVersionService;
     private readonly Packaging.Android.AndroidPrerequisitesInstaller androidPrerequisites;
     private readonly IGodotToolchainInstaller godotToolchainInstaller;
@@ -52,7 +53,8 @@ public class DeploymentOrchestrator
         IPhaseReporter? phaseReporter = null,
         IPublisher? packagePublisher = null,
         IGodotToolchainInstaller? godotToolchainInstaller = null,
-        IGodotExporter? godotExporter = null)
+        IGodotExporter? godotExporter = null,
+        IMicrosoftStoreDeployer? microsoftStoreDeployer = null)
     {
         var cmd = command ?? new Command(Maybe.From(logger));
 
@@ -64,6 +66,7 @@ public class DeploymentOrchestrator
         this.phases = phaseReporter ?? NullPhaseReporter.Instance;
         this.githubDeployer = githubDeployer ?? new GitHubReleaseDeployer(this.phases);
         this.githubPagesDeployer = githubPagesDeployer ?? new GitHubPagesDeployer(cmd);
+        this.microsoftStoreDeployer = microsoftStoreDeployer ?? new MicrosoftStoreDeployer(cmd, this.phases);
         this.gitVersionService = gitVersionService ?? new GitVersionService(cmd);
         this.androidPrerequisites = androidPrerequisites ?? new Packaging.Android.AndroidPrerequisitesInstaller(cmd);
         this.godotToolchainInstaller = godotToolchainInstaller ?? new GodotToolchainInstaller();
@@ -112,6 +115,12 @@ public class DeploymentOrchestrator
                     if (updateSettings.IsFailure)
                         return Result.Failure(updateSettings.Error);
                 }
+
+                var microsoftStore = options.PackageOnly || config.MicrosoftStore?.Enabled != true
+                    ? Maybe<MicrosoftStoreConfig>.None
+                    : config.MicrosoftStore;
+                if (microsoftStore.HasValue && !StoreProjects(config.GitHub).Any())
+                    return Result.Failure("Invalid configuration: 'microsoftStore' needs an msix format with 'msix.store: true' in github.packages.");
 
                 GitHubConfig? packageOnlyConfig = null;
                 if (options.PackageOnly)
@@ -194,19 +203,10 @@ public class DeploymentOrchestrator
                     }
                 }
 
-                // GitHub release deployment
-                if (config.GitHub?.Enabled == true)
+                // GitHub release and Microsoft Store deployment, which share the packages
+                if (config.GitHub is not null && (config.GitHub.Enabled || microsoftStore.HasValue))
                 {
-                    using var githubPhase = phases.BeginPhase("github.deploy",
-                        ("owner", config.GitHub.Owner ?? ""),
-                        ("repo", config.GitHub.Repo ?? ""),
-                        ("version", version));
-                    var githubResult = await DeployGitHub(config.GitHub, configDir, version, options, config.Godot, config.Android?.Signing, logger);
-                    if (githubResult.IsFailure)
-                    {
-                        githubPhase.MarkFailure();
-                        errors.Add($"GitHub deployment failed: {githubResult.Error}");
-                    }
+                    errors.AddRange(await DeployPackages(config.GitHub, microsoftStore, configDir, version, options, config.Godot, config.Android?.Signing, logger));
                 }
 
                 // GitHub Pages deployment
@@ -273,8 +273,9 @@ public class DeploymentOrchestrator
         return Result.Failure<string>($"Version resolution failed: {gitVersionResult.Error}");
     }
 
-    private async Task<Result> DeployGitHub(
+    private async Task<IReadOnlyList<string>> DeployPackages(
         GitHubConfig config,
+        Maybe<MicrosoftStoreConfig> microsoftStore,
         string configDir,
         string version,
         DeployOptions options,
@@ -282,31 +283,112 @@ public class DeploymentOrchestrator
         AndroidSigningConfig? defaultAndroidSigning,
         ILogger logger)
     {
-        logger.Information("Deploying version {Version}", version);
-
-        var packagesResult = await GeneratePackages(config, configDir, version, godotConfig, defaultAndroidSigning, logger);
-        if (packagesResult.IsFailure)
+        // The Store has no prereleases: every user would get them
+        var isPrerelease = version.Split('+')[0].Contains('-');
+        if (microsoftStore.HasValue && isPrerelease)
         {
-            return Result.Failure(packagesResult.Error);
+            logger.Information("{Version} is a prerelease, so it is not submitted to the Microsoft Store", version);
         }
 
-        var packages = packagesResult.Value;
+        var submits = microsoftStore.HasValue && !isPrerelease;
+        var errors = new List<string>();
+        var packages = new List<GeneratedPackage>();
+        var generated = Result.Success();
 
         try
         {
-            var assetCheck = ReleaseAssetCheck.Check(packages, config.GetReleaseTarget());
-            if (assetCheck.IsFailure)
+            if (config.Enabled)
             {
-                return assetCheck;
+                using var phase = phases.BeginPhase("github.deploy",
+                    ("owner", config.Owner ?? ""),
+                    ("repo", config.Repo ?? ""),
+                    ("version", version));
+                generated = await Generate(config);
+                var result = await generated
+                    .Bind(() => DeployGitHub(config, microsoftStore.HasValue, version, packages, options, logger));
+                if (result.IsFailure)
+                {
+                    phase.MarkFailure();
+                    errors.Add($"GitHub deployment failed: {result.Error}");
+                }
             }
 
-            return await githubDeployer.Deploy(config, version, EnumeratePackages(packages), options.DryRun, logger);
+            if (submits && generated.IsSuccess)
+            {
+                using var phase = phases.BeginPhase("microsoft.store.deploy", ("version", version));
+                if (!config.Enabled)
+                {
+                    generated = await Generate(OnlyStorePackages(config));
+                }
+
+                var result = await generated.Bind(() => microsoftStoreDeployer.Deploy(
+                    microsoftStore.Value,
+                    version,
+                    packages.Where(package => package.StoreIdentity.HasValue).ToList(),
+                    options.DryRun,
+                    configDir,
+                    logger));
+                if (result.IsFailure)
+                {
+                    phase.MarkFailure();
+                    errors.Add($"Microsoft Store deployment failed: {result.Error}");
+                }
+            }
+
+            return errors;
         }
         finally
         {
             DisposePackages(packages);
         }
+
+        async Task<Result> Generate(GitHubConfig source)
+        {
+            var result = await GeneratePackages(source, configDir, version, godotConfig, defaultAndroidSigning, logger);
+            return result
+                .Tap(packages.AddRange)
+                .Bind(all => ReleaseAssetCheck.Check(all, source.GetReleaseTarget()));
+        }
     }
+
+    private async Task<Result> DeployGitHub(
+        GitHubConfig config,
+        bool submitsToStore,
+        string version,
+        IReadOnlyList<GeneratedPackage> packages,
+        DeployOptions options,
+        ILogger logger)
+    {
+        // Users cannot install the packages for the Store, so the release only has them when they have to be submitted by hand
+        var released = packages.Where(package => !submitsToStore || package.StoreIdentity.HasNoValue).ToList();
+        if (released.Count == 0 && packages.Count > 0)
+        {
+            logger.Information("Every package is for the Microsoft Store, so there is no GitHub release");
+            return Result.Success();
+        }
+
+        logger.Information("Deploying version {Version}", version);
+        return await githubDeployer.Deploy(config, version, EnumeratePackages(released), options.DryRun, logger);
+    }
+
+    private static IEnumerable<ProjectPackagesConfig> StoreProjects(GitHubConfig? config) =>
+        (config?.Packages ?? [])
+        .Select(project => new ProjectPackagesConfig
+        {
+            Project = project.Project,
+            Formats = project.Formats.Where(format => format.Msix?.Store == true).ToList(),
+            BeforeExport = project.BeforeExport,
+            AndroidPackageName = project.AndroidPackageName
+        })
+        .Where(project => project.Formats.Count > 0);
+
+    private static GitHubConfig OnlyStorePackages(GitHubConfig config) => new()
+    {
+        Owner = config.Owner,
+        Repo = config.Repo,
+        OutputDir = config.OutputDir,
+        Packages = StoreProjects(config).ToList()
+    };
 
     private async Task<Result> GeneratePackagesOnly(
         GitHubConfig config,

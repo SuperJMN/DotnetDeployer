@@ -26,6 +26,11 @@ public sealed class GeneratedPackage : IDisposable
     public Maybe<string> UpdateInformation { get; init; } = Maybe<string>.None;
 
     /// <summary>
+    /// The identity of the package in the Microsoft Store, for those that are meant for it.
+    /// </summary>
+    public Maybe<StoreIdentity> StoreIdentity { get; init; } = Maybe<StoreIdentity>.None;
+
+    /// <summary>
     /// The files to publish for this package, in upload order: the package itself, then its sidecars.
     /// </summary>
     public IEnumerable<ReleaseAsset> ReleaseAssets =>

@@ -121,7 +121,8 @@ public class MsixGenerator : IPublishedProjectPackageGenerator
             FileName = fileName,
             Type = PackageType.Msix,
             Architecture = arch,
-            Content = PackageContent.FromFile(outputFile)
+            Content = PackageContent.FromFile(outputFile),
+            StoreIdentity = config.Store ? new StoreIdentity(identity.Name, identity.Version) : Maybe<StoreIdentity>.None
         });
     }
 
