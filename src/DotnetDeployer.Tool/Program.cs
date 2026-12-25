@@ -37,7 +37,7 @@ public static class Program
 
         var packageOnlyOption = new Option<bool>("--package-only")
         {
-            Description = "Generate packages only; do not publish NuGet, GitHub Releases, or GitHub Pages"
+            Description = "Generate packages only; do not publish NuGet, GitHub Releases, GitHub Pages, or the Microsoft Store"
         };
 
         var packageProjectOption = new Option<string?>("--package-project")

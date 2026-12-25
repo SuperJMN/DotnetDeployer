@@ -19,6 +19,9 @@ public class DeployerConfig
     [YamlMember(Alias = "githubPages")]
     public GitHubPagesConfig? GitHubPages { get; set; }
 
+    [YamlMember(Alias = "microsoftStore")]
+    public MicrosoftStoreConfig? MicrosoftStore { get; set; }
+
     [YamlMember(Alias = "android")]
     public AndroidConfig? Android { get; set; }
 

@@ -104,6 +104,7 @@ githubPages:
 | `githubPages` | `project` | Path to the WebAssembly project to deploy |
 | `githubPages` | `token` | GitHub token — flexible value source |
 | `githubPages` | `customDomain` | Optional custom domain for the site |
+| `microsoftStore` | | Submission to the Microsoft Store. See [Microsoft Store](#microsoft-store) |
 | `android` | `signing` | Top-level Android signing configuration |
 | `android.signing` | `keystore` | Keystore source block (see below) |
 | `android.signing.keystore` | `from` | Source type: `file`, `env`, `secret` |
@@ -156,7 +157,44 @@ An `msix` format accepts these settings under `msix`. All are optional unless
   number to be at least 1 and the last one to be 0.
 - The images come from the icon of the project (`.png` preferred, then `.ico`).
   Without one, they are plain placeholders, not meant for a published application.
-- DotnetDeployer does not submit packages to the Store.
+- The `microsoftStore` section submits the packages for the Store. Without it, they
+  go to the GitHub release, to be uploaded to Partner Center by hand.
+
+### Microsoft Store
+
+```yaml
+microsoftStore:
+  tenantId: 00000000-0000-0000-0000-000000000000
+  clientId: 00000000-0000-0000-0000-000000000000
+  clientSecret:
+    from: env
+    name: MICROSOFT_STORE_CLIENT_SECRET
+```
+
+| Setting | Description |
+|---------|-------------|
+| `enabled` | Enable/disable the submission. Default: `true` |
+| `tenantId`, `clientId`, `clientSecret` | Credentials of a Microsoft Entra application with the Manager role in Partner Center — flexible value sources |
+| `autoPublish` | `true` (default) publishes the update when it is certified. `false` leaves it certified until someone publishes it in Partner Center |
+| `releaseNotes` | `true` (default) lists the commits since the previous tag in "What's new in this version", in every language of the listing, up to 1500 characters. `false` keeps the text of the previous version |
+
+- It submits every `msix` format with `msix.store: true` in `github.packages`,
+  also when `github.enabled` is `false`. The application is the one whose identity
+  name in Partner Center is `msix.identityName`.
+- The first submission of an application must be made by hand in Partner Center.
+- A submission starts as a copy of the published one. DotnetDeployer replaces the
+  packages for the same architectures and any bundle; the other packages stay.
+- Prerelease versions, and versions that are already in the Store, are not submitted.
+- The Store accepts one submission at a time. If the previous one is still in
+  certification or waiting to be published, DotnetDeployer logs a warning, does
+  not submit this version and the deployment goes on. Deploy again later.
+- An unfinished submission made in Partner Center is an error, because
+  DotnetDeployer does not delete the work of a person. Its own unfinished
+  submissions are replaced.
+- The deployment ends when the Store accepts the submission. Certification can
+  take days, and its result is only in Partner Center.
+- `--dry-run` signs in and looks for the application, but changes nothing. Without
+  credentials it only logs what it would submit.
 
 ### AppImage updates
 
@@ -508,7 +546,7 @@ android:
 
 ## Flexible Value Sources
 
-All sensitive or configurable tokens (`nuget.apiKey`, `github.token`, `githubPages.token`, `android.signing.storePassword`, `android.signing.keyAlias`, `android.signing.keyPassword`) use the same **flexible value source** model. Each accepts either:
+All sensitive or configurable tokens (`nuget.apiKey`, `github.token`, `githubPages.token`, `microsoftStore.tenantId`, `microsoftStore.clientId`, `microsoftStore.clientSecret`, `android.signing.storePassword`, `android.signing.keyAlias`, `android.signing.keyPassword`) use the same **flexible value source** model. Each accepts either:
 
 - A **plain string** (shorthand for a literal value): `keyAlias: release-key`
 - An **expanded block** specifying the source type:

@@ -25,6 +25,7 @@ DotnetDeployer handles the boring parts of deployment:
 - **NuGet packages**: Pack and push all packable projects in your solution
 - **GitHub Releases**: Build platform-specific packages (AppImage, DEB, RPM, EXE, DMG, MSIX, APK, AAB) and upload them as release assets
 - **GitHub Pages**: Deploy WebAssembly apps directly to GitHub Pages
+- **Microsoft Store**: Submit each new version of your Windows app
 - **Automatic versioning**: Integrates with GitVersion out of the box
 - **CI-friendly**: Outputs `##vso[build.updatebuildnumber]` for Azure Pipelines (and similar patterns for other CI systems)
 
@@ -119,7 +120,7 @@ githubPages:
 | `--config`, `-c` | Path to deployer.yaml (default: `deployer.yaml`) |
 | `--dry-run`, `-n` | Simulate deployment without making changes |
 | `--release-version`, `-v` | Override version for the release |
-| `--package-only` | Generate packages without publishing NuGet, GitHub Releases, or GitHub Pages |
+| `--package-only` | Generate packages without publishing NuGet, GitHub Releases, GitHub Pages, or the Microsoft Store |
 | `--package-project` | Select one `github.packages[].project` entry when the YAML has multiple package projects |
 | `--package-target` | Generate a target in `<type>:<arch>` form, e.g. `exe-setup:x64`; can be repeated |
 | `--output-dir` | Override the directory where generated packages are written |
@@ -230,7 +231,7 @@ Choose how each `msix` format will be installed:
 | Use | Configuration | How it is installed |
 |-----|---------------|---------------------|
 | Direct download, sideloading or company deployment | `msix.signing` | Double click, `Add-AppxPackage`, App Installer or Intune, on computers that trust the certificate |
-| Microsoft Store | `msix.store: true` | Upload the `-store.msix` file to Partner Center. The Store signs it |
+| Microsoft Store | `msix.store: true` | From the Store, which signs it. See [Microsoft Store](#microsoft-store) |
 | Local tests | None | `Add-AppxPackage -AllowUnsigned` from an elevated PowerShell in Windows 11 |
 
 ```yaml
@@ -258,8 +259,7 @@ formats:
 
 For the Store, reserve the name of the application in Partner Center and copy
 `identityName`, `publisher` and `publisherDisplayName` from its product identity
-page. The version must be `1.0.0` or later. DotnetDeployer creates the package
-but does not submit it.
+page. The version must be `1.0.0` or later.
 
 Windows only installs a signed package if it trusts the certificate. One from a
 certification authority that Windows knows works on any computer. With a
@@ -277,6 +277,44 @@ Export-Certificate -Cert $certificate -FilePath contoso.cer   # The file for the
 Keep `identityName` and the subject of the certificate the same between
 releases, or Windows installs the new version as another application. See
 [AGENTS.md](AGENTS.md#msix-packages) for every setting.
+
+### Microsoft Store
+
+Add this section to `deployer.yaml`, and every deployment submits the packages
+with `msix.store: true` to the Microsoft Store:
+
+```yaml
+microsoftStore:
+  tenantId: 00000000-0000-0000-0000-000000000000
+  clientId: 00000000-0000-0000-0000-000000000000
+  clientSecret:
+    from: secret
+    key: microsoft_store_client_secret
+```
+
+DotnetDeployer finds the application by its `identityName`, replaces its
+packages, writes the commits since the previous tag in "What's new in this
+version" and sends the update to certification. The rest of the listing stays as
+it is in Partner Center. The Store publishes the update when it is certified.
+
+Set it up once:
+
+1. Publish the first version by hand in Partner Center, with the `-store.msix`
+   file that `dotnetdeployer --package-only` creates. The Microsoft API only
+   accepts updates.
+2. In Partner Center, open *Account settings > User management > Microsoft Entra
+   applications*, add an application with the *Manager (Windows)* role and create
+   a key for it. The tenant ID, the client ID and the key are the three values of
+   the section. The page asks for a user of the Microsoft Entra tenant associated
+   with the account, which *Account settings > Tenants* can create.
+3. Store the key with `dotnetdeployer secrets set microsoft_store_client_secret`,
+   or read it from an environment variable in CI.
+4. Run `dotnetdeployer --dry-run` to check the credentials and the application
+   without submitting anything.
+
+Prerelease versions are not submitted. See
+[AGENTS.md](AGENTS.md#microsoft-store) for every setting and what happens when
+the previous submission is not finished.
 
 ### GitHub release visibility
 

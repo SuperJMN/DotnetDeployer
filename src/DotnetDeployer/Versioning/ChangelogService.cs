@@ -30,16 +30,27 @@ public class ChangelogService
         logger.Debug("Building changelog in {Dir} for version {Version}", workingDirectory, currentVersion);
 
         var prevTag = await ResolvePreviousTag(workingDirectory, currentVersion, logger);
-        var range = prevTag.HasValue ? $"{prevTag.Value}..HEAD" : "-n 50";
-        var args = $"--no-pager log {range} --no-merges --pretty=format:%h%x09%s";
+        return await GetLog(workingDirectory, prevTag, "%h%x09%s")
+            .Map(log => BuildMarkdown(currentVersion, prevTag, log));
+    }
 
-        var logResult = await command.Execute("git", args, workingDirectory);
-        if (logResult.IsFailure)
-        {
-            return Result.Failure<string>($"git log failed: {logResult.Error}");
-        }
+    /// <summary>
+    /// The subjects of the commits that <see cref="GetChangelog"/> lists, newest first.
+    /// </summary>
+    public async Task<Result<IReadOnlyList<string>>> GetChanges(string workingDirectory, string currentVersion, ILogger logger)
+    {
+        var prevTag = await ResolvePreviousTag(workingDirectory, currentVersion, logger);
+        return await GetLog(workingDirectory, prevTag, "%s")
+            .Map(IReadOnlyList<string> (log) => log.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
 
-        return Result.Success(BuildMarkdown(currentVersion, prevTag, logResult.Value));
+    private async Task<Result<string>> GetLog(string workingDirectory, Maybe<string> previousTag, string format)
+    {
+        var range = previousTag.HasValue ? $"{previousTag.Value}..HEAD" : "-n 50";
+        var result = await command.Execute("git", $"--no-pager log {range} --no-merges --pretty=format:{format}", workingDirectory);
+        return result.IsFailure
+            ? Result.Failure<string>($"git log failed: {result.Error}")
+            : Result.Success(result.Value);
     }
 
     private async Task<Maybe<string>> ResolvePreviousTag(string workingDirectory, string currentVersion, ILogger logger)
