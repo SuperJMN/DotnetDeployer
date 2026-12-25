@@ -35,10 +35,9 @@ public class PackageGeneratorFactory
             [PackageType.Deb] = new DebGenerator(),
             [PackageType.Rpm] = new RpmGenerator(),
 
-            // Windows
+            // Windows (MSIX generators depend on the format's identity and signing, see GetGenerator)
             [PackageType.ExeSfx] = new ExeSfxGenerator(),
             [PackageType.ExeSetup] = new ExeSetupGenerator(),
-            [PackageType.Msix] = new MsixGenerator(),
             [PackageType.WindowsZip] = new WindowsZipGenerator(),
             [PackageType.WindowsSingleFile] = new WindowsSingleFileGenerator(),
 
@@ -64,8 +63,18 @@ public class PackageGeneratorFactory
             {
                 PackageType.Apk => new ApkGenerator(cmd, formatConfig.Signing),
                 PackageType.Aab => new AabGenerator(cmd, formatConfig.Signing),
-                _ => Result.Failure<IPackageGenerator>($"Signing configuration is only supported for Android package types (Apk, Aab), not '{type}'.")
+                _ => Result.Failure<IPackageGenerator>($"Signing configuration is only supported for Android package types (Apk, Aab), not '{type}'.{(type == PackageType.Msix ? " Sign MSIX packages with 'msix.signing'." : "")}")
             };
+        }
+
+        if (formatConfig.Msix is not null && type != PackageType.Msix)
+        {
+            return Result.Failure<IPackageGenerator>($"'msix' is only supported by the msix format, not by '{type}'.");
+        }
+
+        if (type == PackageType.Msix)
+        {
+            return new MsixGenerator(formatConfig.Msix);
         }
 
         if (type == PackageType.AppImage)

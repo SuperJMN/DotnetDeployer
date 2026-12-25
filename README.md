@@ -223,6 +223,61 @@ By default, DotnetDeployer reads `MajorMinorPatch` from GitVersion. With
 the package metadata. The tilde puts the prerelease before `1.2.3` and the
 build suffix is omitted. Release tags and asset names keep the original version.
 
+### MSIX packages
+
+Choose how each `msix` format will be installed:
+
+| Use | Configuration | How it is installed |
+|-----|---------------|---------------------|
+| Direct download, sideloading or company deployment | `msix.signing` | Double click, `Add-AppxPackage`, App Installer or Intune, on computers that trust the certificate |
+| Microsoft Store | `msix.store: true` | Upload the `-store.msix` file to Partner Center. The Store signs it |
+| Local tests | None | `Add-AppxPackage -AllowUnsigned` from an elevated PowerShell in Windows 11 |
+
+```yaml
+formats:
+  - type: msix                 # Direct download
+    arch: [x64, arm64]
+    msix:
+      identityName: Contoso.PhotoEditor
+      signing:
+        certificate:
+          from: env
+          name: MSIX_CERTIFICATE_BASE64
+          encoding: base64
+        password:
+          from: env
+          name: MSIX_CERTIFICATE_PASSWORD
+  - type: msix                 # Microsoft Store
+    arch: [x64, arm64]
+    msix:
+      store: true
+      identityName: 12345Contoso.PhotoEditor
+      publisher: CN=0A1B2C3D-0000-0000-0000-000000000000
+      publisherDisplayName: Contoso
+```
+
+For the Store, reserve the name of the application in Partner Center and copy
+`identityName`, `publisher` and `publisherDisplayName` from its product identity
+page. The version must be `1.0.0` or later. DotnetDeployer creates the package
+but does not submit it.
+
+Windows only installs a signed package if it trusts the certificate. One from a
+certification authority that Windows knows works on any computer. With a
+self-signed one, an administrator of each computer has to install the
+certificate first, in *Local Machine > Trusted People*. To create one, run this
+in PowerShell:
+
+```powershell
+$certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Contoso" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(5)
+Export-PfxCertificate -Cert $certificate -FilePath contoso.pfx -Password (Read-Host "Password" -AsSecureString)
+Export-Certificate -Cert $certificate -FilePath contoso.cer   # The file for the users
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("contoso.pfx")) | Set-Clipboard
+```
+
+Keep `identityName` and the subject of the certificate the same between
+releases, or Windows installs the new version as another application. See
+[AGENTS.md](AGENTS.md#msix-packages) for every setting.
+
 ### GitHub release visibility
 
 DotnetDeployer uploads every package and accompanying file to a draft before
